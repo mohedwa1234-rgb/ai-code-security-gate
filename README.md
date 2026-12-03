@@ -105,6 +105,41 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 
 الفحص يتم محلياً بنفس المحرك (بدون حاجة لخادم API شغال)؛ وإذا حددت `GATE_API_URL` يحوّل الفحص إلى `POST {GATE_API_URL}/scan` ويرجع للمحلي عند تعذّر الاتصال.
 
+والخدمة الحية تقدّم نفس الأداة للوكلاء البعيدين على `/mcp` (نفس الخدمة، نفس الفوترة — لا خدمة ثانية).
+
+## الدفع لكل استدعاء — 5 سنت للفحص (USDC على شبكة Base)
+
+السعر: **5 سنت ($0.05) للفحص الواحد**، وأول **20 فحصاً مجاناً** لكل مفتاح API.
+
+كيف يدفع العميل:
+1. المالك ينشئ له مفتاحاً: `python -m gate.cli key create --name acme` — أو `POST /billing/key` مع `X-Admin-Token` (يساوي `ADMIN_TOKEN`).
+2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (`RECEIVING_WALLET`).
+3. العميل يستدعي `POST /billing/topup` مع `{api_key, tx_hash}` — نتحقق من التحويل على السلسلة ونضيف الرصيد (الحد الأدنى للشحن $1، ونفس المعاملة لا تُحتسب مرتين).
+4. كل فحص بعد المجاني يخصم 5 سنت — عبر `POST /scan` مع ترويسة `X-API-Key`، أو عبر أداة MCP `scan_code` مع معامل `api_key` (أو متغير `GATE_API_KEY`).
+
+عند نفاد الرصيد: الـ API يرجع `402` والـ MCP ترجع نصاً فيه تعليمات الدفع (الشبكة، العقد، عنوان المحفظة، ونقطة الشحن). وبدون مفتاح يبقى `/scan` تجربة مجانية كما في صفحة الهبوط.
+
+```bash
+# إنشاء مفتاح ورصيد
+python -m gate.cli key create --name acme
+python -m gate.cli key balance --key sk-gate-...
+python -m gate.cli key list
+
+# فحص مدفوع
+curl -X POST localhost:8000/scan -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
+  -d '{"files": [{"path": "app.py", "content": "x = 1"}]}'
+# -> {..., "billing": {"charged_cents": 0, "balance_cents": 0, "free_scans_left": 19}}
+
+# شحن الرصيد بعد إرسال USDC
+curl -X POST localhost:8000/billing/topup -H 'Content-Type: application/json' \
+  -d '{"api_key": "sk-gate-...", "tx_hash": "0x..."}'
+```
+
+متغيرات البيئة: `RECEIVING_WALLET` (عنوان استلام USDC على Base — إلزامي لاستقبال الدفع)، `ADMIN_TOKEN` (لإنشاء المفاتيح عبر الـ API)، `PRICE_PER_SCAN_CENTS` (افتراضي 5)، `FREE_SCANS_PER_KEY` (افتراضي 20)، `MIN_TOPUP_CENTS` (افتراضي 100)، `BILLING_DB` (مسار قاعدة SQLite).
+
+ملاحظة: الفوترة على SQLite محلي (`billing.db`) — على استضافة مجانية بلا قرص دائم (مثل Render Free) تُفقد المفاتيح والأرصدة عند إعادة النشر؛ للتشغيل الجاد تُنقل إلى Postgres.
+
 ## التكامل مع GitHub — سطران للعميل
 
 انسخ `examples/github-action-client.yml` إلى مستودعك في `.github/workflows/security-gate.yml`.

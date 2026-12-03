@@ -4,6 +4,10 @@
 
 أداة واحدة: scan_code(path, content) -> حكم PASS / WARN / FAIL.
 
+الدفع لكل استدعاء: 5 سنت للفحص، أول 20 فحصاً مجاناً لكل مفتاح API.
+مرّر المفتاح في معامل api_key أو في متغير البيئة GATE_API_KEY؛ بدون مفتاح
+يعمل كتجربة مجانية. عند نفاد الرصيد ترجع الأداة تعليمات الدفع (USDC على Base).
+
 التشغيل:
   pip install -r requirements-mcp.txt
   python mcp_server.py                      # stdio — للربط مع عميل MCP محلي
@@ -25,7 +29,7 @@ import urllib.request
 
 from fastmcp import FastMCP
 
-from gate import detectors
+from gate import billing, detectors
 from gate.policy import decide, load_policy
 
 mcp = FastMCP("ai-code-security-gate")
@@ -69,18 +73,45 @@ def _scan(files: list[dict]) -> dict:
     return _scan_local(files)
 
 
+def _billing_line(info: dict) -> str:
+    charged = info.get("charged_cents", 0)
+    if charged:
+        return (f"\n[paid] charged ${charged / 100:.2f} — "
+                f"balance ${info['balance_cents'] / 100:.2f} — "
+                f"free scans left: {info['free_scans_left']}")
+    return (f"\n[free] free scan — free scans left: {info['free_scans_left']} "
+            f"(then ${billing.PRICE_PER_SCAN_CENTS / 100:.2f} per scan)")
+
+
 @mcp.tool
-def scan_code(path: str, content: str) -> str:
+def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     """Scan one code file before writing, committing, or merging it.
 
     Args:
         path: File path, e.g. "app.py" — used to pick language-aware rules.
         content: The full file content to scan.
+        api_key: Your paid API key (or set GATE_API_KEY once). Without a key
+            this is a free demo scan. With a key, each scan costs $0.05
+            after your first 20 free scans; out of credit returns payment
+            instructions (USDC on Base) instead of a scan.
 
     Returns a verdict line plus JSON: verdict is PASS (safe to ship),
     WARN (passes with a warning), or FAIL (blocked — do not merge or run).
     On FAIL the findings list exactly what is wrong and where.
     """
+    key = api_key or os.environ.get("GATE_API_KEY", "")
+    info = None
+    if key:
+        row = billing.verify_key(key)
+        if row is None:
+            return ("❌ Invalid API key. Get one from the gate owner, or use "
+                    "scan_code without api_key for a free demo scan.")
+        try:
+            info = billing.charge(row["id"], endpoint="mcp")
+        except billing.InsufficientBalance as e:
+            return ("💳 Payment required (HTTP 402).\n" + json.dumps(
+                billing.payment_instructions(e.balance_cents, e.free_scans_left),
+                ensure_ascii=False, indent=2))
     result = _scan([{"path": path, "content": content}])
     emoji = {"PASS": "✅", "WARN": "⚠️", "FAIL": "🚫"}.get(result["verdict"], "")
     counts = result["counts"]
@@ -92,6 +123,8 @@ def scan_code(path: str, content: str) -> str:
     )
     if result["reasons"]:
         headline += "\n" + "\n".join(f"- {r}" for r in result["reasons"])
+    if info is not None:
+        headline += _billing_line(info)
     return headline + "\n" + json.dumps(result, ensure_ascii=False, indent=2)
 
 

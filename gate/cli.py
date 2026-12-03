@@ -1,8 +1,9 @@
-"""CLI: python -m gate.cli scan <path> [--format json|sarif|markdown] [--policy policy.yaml]"""
+"""CLI: python -m gate.cli scan <path> [--format json|sarif|markdown] [--policy policy.yaml]
+     python -m gate.cli key create --name NAME | key balance --key sk-gate-... | key list"""
 from __future__ import annotations
 import argparse, sys
 from .engine import scan
-from . import report
+from . import billing, report
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ai-code-security-gate", description="بوابة أمان الكود المولّد بالذكاء الاصطناعي")
@@ -13,7 +14,36 @@ def main(argv=None):
     s.add_argument("--format", choices=["json", "sarif", "markdown", "text"], default="text")
     s.add_argument("--output", default=None, help="ملف الإخراج")
     s.add_argument("--no-external", action="store_true", help="استخدم الكاشفات المدمجة فقط")
+    k = sub.add_parser("key", help="إدارة مفاتيح API للدفع لكل استدعاء")
+    ksub = k.add_subparsers(dest="key_cmd", required=True)
+    kc = ksub.add_parser("create", help="أنشئ مفتاحاً جديداً (يظهر مرة واحدة)")
+    kc.add_argument("--name", required=True, help="اسم العميل")
+    kb = ksub.add_parser("balance", help="اعرض رصيد مفتاح")
+    kb.add_argument("--key", required=True, help="مفتاح API الكامل")
+    ksub.add_parser("list", help="اعرض المفاتيح والأرصدة (بدون القيم السرية)")
     args = p.parse_args(argv)
+    if args.cmd == "key":
+        if args.key_cmd == "create":
+            key, key_id = billing.create_key(args.name)
+            print(f"المفتاح (احفظه الآن — لن يظهر مرة أخرى):\n{key}")
+            print(f"key_id={key_id}  السعر: {billing.PRICE_PER_SCAN_CENTS} سنت/فحص، "
+                  f"أول {billing.FREE_SCANS_PER_KEY} فحصاً مجاناً")
+            return
+        if args.key_cmd == "balance":
+            row = billing.verify_key(args.key)
+            if row is None:
+                print("مفتاح غير صحيح")
+                sys.exit(1)
+            info = billing.balance_info(row)
+            print(f"الرصيد: ${info['balance_usd']:.2f} ({info['balance_cents']} سنت)  |  "
+                  f"فحوص مجانية متبقية: {info['free_scans_left']}  |  "
+                  f"السعر: {info['price_cents']} سنت/فحص")
+            return
+        if args.key_cmd == "list":
+            for r in billing.list_keys():
+                print(f"#{r['id']} {r['name']} — رصيد ${r['balance_cents'] / 100:.2f}، "
+                      f"مجاني مستعمل: {r['free_scans_used']}/{billing.FREE_SCANS_PER_KEY} — {r['created_at']}")
+            return
     if args.cmd == "scan":
         result = scan(args.path, policy_path=args.policy, use_external=not args.no_external)
         verdict = result["decision"]["verdict"]

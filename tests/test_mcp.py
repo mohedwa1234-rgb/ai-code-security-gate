@@ -1,10 +1,26 @@
 """Tests for the MCP bridge (mcp_server.py) — in-memory FastMCP client."""
 import asyncio
 import json
+import os
 
+import pytest
 from fastmcp import Client
 
+from gate import billing
 from mcp_server import mcp
+
+
+@pytest.fixture(autouse=True)
+def _tmp_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("BILLING_DB", str(tmp_path / "billing.db"))
+    monkeypatch.setenv("RECEIVING_WALLET",
+                       "0x1111111111111111111111111111111111111111")
+    yield
+
+
+async def _call_tool(name, args):
+    async with Client(mcp) as client:
+        return await client.call_tool(name, args)
 
 
 def _verdict(result):
@@ -40,3 +56,32 @@ def test_scan_code_passes_clean():
     headline, payload = _verdict(asyncio.run(run()))
     assert payload["verdict"] == "PASS", headline
     assert payload["secrets"] == 0
+
+
+def test_scan_code_with_key_is_metered():
+    key, _ = billing.create_key("agent")
+    result = asyncio.run(_call_tool(
+        "scan_code", {"path": "app.py", "content": "x = 1", "api_key": key}))
+    text = result.content[0].text
+    assert "[free] free scan" in text
+    assert "free scans left: 19" in text
+
+
+def test_scan_code_invalid_key():
+    result = asyncio.run(_call_tool(
+        "scan_code", {"path": "app.py", "content": "x = 1",
+                      "api_key": "sk-gate-nope"}))
+    assert "Invalid API key" in result.content[0].text
+
+
+def test_scan_code_out_of_credit_returns_payment_instructions():
+    key, key_id = billing.create_key("agent")
+    for _ in range(billing.FREE_SCANS_PER_KEY):
+        billing.charge(key_id, endpoint="mcp")
+    result = asyncio.run(_call_tool(
+        "scan_code", {"path": "app.py", "content": "x = 1", "api_key": key}))
+    text = result.content[0].text
+    assert "Payment required" in text
+    assert "USDC" in text
+    assert "Base" in text
+    assert '"price_cents": 5' in text

@@ -1,6 +1,7 @@
 pyyaml>=6.0
 fastapi>=0.110
 uvicorn>=0.29
+fastmcp>=2.0  # خادم MCP مركَّب داخل الـ API على /mcp
 # للفحص المحلي الكامل فقط (اختياري، لا يلزم لـ Render):
 # bandit>=1.7
 # semgrep — يُثبَّت من الـ Action: pip install semgrep

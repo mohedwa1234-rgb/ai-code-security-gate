@@ -9,13 +9,22 @@ POST /webhook/github  {repository, pull_number, files: [{path, content}]}
 هذه هي نواة خادم MCP لاحقاً: نفس المحرك، واجهة مختلفة.
 """
 from __future__ import annotations
-from fastapi import FastAPI
+import os
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from . import detectors, report
+from . import billing, detectors, report
 from .policy import load_policy, decide
 
-app = FastAPI(title="AI Code Security Gate", version="0.1.0")
+# MCP over HTTP على نفس الخدمة: يُنشأ تطبيق MCP هنا لأن FastAPI يحتاج
+# lifespan الخاص به في المُنشئ — بدونه يفشل /mcp بخطأ task group.
+from mcp_server import mcp as _mcp
+_mcp_app = _mcp.http_app()
+
+app = FastAPI(title="AI Code Security Gate", version="0.1.0",
+              lifespan=_mcp_app.lifespan)
+
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 
 LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -172,7 +181,23 @@ def health():
     return {"status": "ok", "service": "ai-code-security-gate", "version": "0.1.0"}
 
 @app.post("/scan")
-def scan_code(payload: ScanIn):
+def scan_code(payload: ScanIn,
+              x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """فحص فوري. بدون مفتاح: تجربة مجانية (كما في صفحة الهبوط).
+    مع X-API-Key: يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح،
+    وعند نفاد الرصيد يرجع 402 مع تعليمات الدفع بـ USDC على Base."""
+    billing_info = None
+    if x_api_key:
+        row = billing.verify_key(x_api_key)
+        if row is None:
+            raise HTTPException(status_code=401, detail="invalid API key")
+        try:
+            billing_info = billing.charge(row["id"], endpoint="scan")
+        except billing.InsufficientBalance as e:
+            raise HTTPException(
+                status_code=402,
+                detail=billing.payment_instructions(e.balance_cents,
+                                                    e.free_scans_left))
     findings = []
     for f in payload.files:
         findings.extend(detectors.scan_text(f.path, f.content))
@@ -180,9 +205,12 @@ def scan_code(payload: ScanIn):
     if payload.policy:
         policy.update({k: v for k, v in payload.policy.items() if k in policy})
     decision = decide(findings, policy)
-    return {"verdict": decision["verdict"], "counts": decision["counts"],
-            "secrets": decision["secrets"], "reasons": decision["reasons"],
-            "findings": findings, "files_scanned": len(payload.files)}
+    result = {"verdict": decision["verdict"], "counts": decision["counts"],
+              "secrets": decision["secrets"], "reasons": decision["reasons"],
+              "findings": findings, "files_scanned": len(payload.files)}
+    if billing_info is not None:
+        result["billing"] = billing_info
+    return result
 
 class GitHubWebhookIn(BaseModel):
     repository: str | None = None
@@ -225,3 +253,57 @@ def github_webhook(payload: GitHubWebhookIn):
         "pull_number": payload.pull_number,
         "comment_markdown": report.to_markdown(scan_report),
     }
+
+
+# ---- Billing: الدفع لكل استدعاء (5 سنت/فحص، USDC على Base) ----
+
+class KeyCreateIn(BaseModel):
+    name: str
+
+class TopupIn(BaseModel):
+    api_key: str
+    tx_hash: str
+
+@app.post("/billing/key")
+def create_api_key(payload: KeyCreateIn,
+                   x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """ينشئ مفتاح API جديداً — للمالك فقط (X-Admin-Token = ADMIN_TOKEN).
+    المفتاح الكامل يظهر مرة واحدة في الرد."""
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=503,
+                            detail="key creation is disabled: ADMIN_TOKEN is not configured")
+    if x_admin_token != ADMIN_TOKEN:
+        raise HTTPException(status_code=401, detail="invalid admin token")
+    key, key_id = billing.create_key(payload.name)
+    return {"api_key": key, "key_id": key_id, "name": payload.name,
+            "price_cents": billing.PRICE_PER_SCAN_CENTS,
+            "free_scans": billing.FREE_SCANS_PER_KEY,
+            "warning": "Save this key now — it will not be shown again."}
+
+@app.get("/billing/balance")
+def get_balance(x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    row = billing.verify_key(x_api_key or "")
+    if row is None:
+        raise HTTPException(status_code=401, detail="invalid API key")
+    return billing.balance_info(row)
+
+@app.post("/billing/topup")
+def topup(payload: TopupIn):
+    """اشحن رصيدك: أرسل USDC على Base إلى محفظة المالك، ثم أرسل هنا
+    {api_key, tx_hash} — نتحقق من التحويل على السلسلة ونضيف الرصيد."""
+    row = billing.verify_key(payload.api_key)
+    if row is None:
+        raise HTTPException(status_code=401, detail="invalid API key")
+    result = billing.apply_topup(row["id"], payload.tx_hash)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+# ---- MCP over HTTP on the same service: الوكلاء يتصلون بـ /mcp ----
+# نفس كائن MCP في mcp_server.py، ونفس قاعدة الفوترة — خدمة واحدة،
+# فلا حاجة لخدمة ثانية على Render.
+# ملاحظة: http_app() ينشئ مساراً على /mcp داخل التطبيق المركَّب، لذلك
+# يُركَّب على الجذر "/" (فيصير /mcp)، لا على "/mcp" (كان سيصير /mcp/mcp).
+# يُضاف في النهاية حتى تبقى مسارات FastAPI (/scan وغيرها) لها الأولوية.
+app.mount("/", _mcp_app)
