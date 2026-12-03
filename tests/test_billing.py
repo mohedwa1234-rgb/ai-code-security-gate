@@ -150,12 +150,12 @@ def client():
         yield c
 
 
-def test_scan_free_without_key(client):
+def test_scan_requires_key(client):
+    """لا تجربة مجانية: /scan بدون مفتاح يرجع 401."""
     r = client.post("/scan", json={"files": [
         {"path": "app.py", "content": "x = 1"}]})
-    assert r.status_code == 200
-    assert r.json()["verdict"] == "PASS"
-    assert "billing" not in r.json()
+    assert r.status_code == 401
+    assert r.json()["detail"] == "invalid API key"
 
 
 def test_scan_with_key_is_metered(client):

@@ -6,7 +6,8 @@
 
 الدفع لكل استدعاء: 5 سنت للفحص، أول 20 فحصاً مجاناً لكل مفتاح API.
 مرّر المفتاح في معامل api_key أو في متغير البيئة GATE_API_KEY؛ بدون مفتاح
-يعمل كتجربة مجانية. عند نفاد الرصيد ترجع الأداة تعليمات الدفع (USDC على Base).
+لا يعمل الفحص إطلاقاً — الوصول إلى الـ API يكون مع مفتاح مشترى فقط.
+عند نفاد الرصيد ترجع الأداة تعليمات الدفع (USDC على Base).
 
 التشغيل:
   pip install -r requirements-mcp.txt
@@ -54,21 +55,23 @@ def _scan_local(files: list[dict]) -> dict:
     }
 
 
-def _scan_remote(files: list[dict]) -> dict:
-    """حوّل الفحص إلى الـ API الحي."""
+def _scan_remote(files: list[dict], api_key: str | None = None) -> dict:
+    """حوّل الفحص إلى الـ API الحي — مع تمرير المفتاح (الـ API يتطلبه)."""
     body = json.dumps({"files": files}).encode()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["X-API-Key"] = api_key
     req = urllib.request.Request(
-        f"{GATE_API_URL}/scan", data=body,
-        headers={"Content-Type": "application/json"}, method="POST",
+        f"{GATE_API_URL}/scan", data=body, headers=headers, method="POST",
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read())
 
 
-def _scan(files: list[dict]) -> dict:
+def _scan(files: list[dict], api_key: str | None = None) -> dict:
     if GATE_API_URL:
         try:
-            return _scan_remote(files)
+            return _scan_remote(files, api_key)
         except (urllib.error.URLError, OSError, ValueError, TimeoutError):
             pass  # تعذّر الوصول للـ API — ارجع للمحرك المحلي
     return _scan_local(files)
@@ -91,8 +94,8 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     Args:
         path: File path, e.g. "app.py" — used to pick language-aware rules.
         content: The full file content to scan.
-        api_key: Your paid API key (or set GATE_API_KEY once). Without a key
-            this is a free demo scan. With a key, each scan costs $0.05
+        api_key: Your paid API key (required — or set GATE_API_KEY once).
+            Without a key no scan runs. With a key, each scan costs $0.05
             after your first 20 free scans; out of credit returns payment
             instructions (USDC on Base) instead of a scan.
 
@@ -101,19 +104,25 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     On FAIL the findings list exactly what is wrong and where.
     """
     key = api_key or os.environ.get("GATE_API_KEY", "")
-    info = None
-    if key:
-        row = billing.verify_key(key)
-        if row is None:
-            return ("❌ Invalid API key. Get one from the gate owner, or use "
-                    "scan_code without api_key for a free demo scan.")
-        try:
-            info = billing.charge(row["id"], endpoint="mcp")
-        except billing.InsufficientBalance as e:
-            return ("💳 Payment required (HTTP 402).\n" + json.dumps(
-                billing.payment_instructions(e.balance_cents, e.free_scans_left),
-                ensure_ascii=False, indent=2))
-    result = _scan([{"path": path, "content": content}])
+    if not key:
+        return ("🔑 An API key is required to scan — there is no free demo. "
+                "Buy a key on the landing page "
+                "(https://ai-code-security-gate.onrender.com): send USDC on "
+                "Base, submit the transaction hash, and your key appears "
+                "instantly. Then pass it as api_key (or set GATE_API_KEY).")
+    row = billing.verify_key(key)
+    if row is None:
+        return ("❌ Invalid API key. Buy a key on the landing page "
+                "(https://ai-code-security-gate.onrender.com) — send USDC on "
+                "Base, submit the transaction hash, and your key appears "
+                "instantly.")
+    try:
+        info = billing.charge(row["id"], endpoint="mcp")
+    except billing.InsufficientBalance as e:
+        return ("💳 Payment required (HTTP 402).\n" + json.dumps(
+            billing.payment_instructions(e.balance_cents, e.free_scans_left),
+            ensure_ascii=False, indent=2))
+    result = _scan([{"path": path, "content": content}], api_key=key)
     emoji = {"PASS": "✅", "WARN": "⚠️", "FAIL": "🚫"}.get(result["verdict"], "")
     counts = result["counts"]
     headline = (

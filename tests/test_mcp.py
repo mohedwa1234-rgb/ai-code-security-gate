@@ -31,12 +31,14 @@ def _verdict(result):
 
 
 def test_scan_code_blocks_vulnerable():
+    key, _ = billing.create_key("agent")
     async def run():
         async with Client(mcp) as client:
             return await client.call_tool(
                 "scan_code",
                 {"path": "app.py",
-                 "content": 'API_KEY = "sk-live-1234567890abcdef"\nimport os\nos.system(user_input)'},
+                 "content": 'API_KEY = "sk-live-1234567890abcdef"\nimport os\nos.system(user_input)',
+                 "api_key": key},
             )
     headline, payload = _verdict(asyncio.run(run()))
     assert payload["verdict"] == "FAIL", headline
@@ -46,16 +48,32 @@ def test_scan_code_blocks_vulnerable():
 
 
 def test_scan_code_passes_clean():
+    key, _ = billing.create_key("agent")
     async def run():
         async with Client(mcp) as client:
             return await client.call_tool(
                 "scan_code",
                 {"path": "app.py",
-                 "content": 'import os\nAPI_KEY = os.environ.get("API_KEY")\n\n\ndef greet(name):\n    return f"hello {name}"\n'},
+                 "content": 'import os\nAPI_KEY = os.environ.get("API_KEY")\n\n\ndef greet(name):\n    return f"hello {name}"\n',
+                 "api_key": key},
             )
     headline, payload = _verdict(asyncio.run(run()))
     assert payload["verdict"] == "PASS", headline
     assert payload["secrets"] == 0
+
+
+def test_scan_code_without_key_returns_needs_key_message():
+    """لا تجربة مجانية عبر MCP: scan_code بدون مفتاح لا يفحص شيئاً،
+    ويرجع رسالة أن المفتاح مطلوب وكيف تحصل عليه."""
+    result = asyncio.run(_call_tool(
+        "scan_code",
+        {"path": "app.py",
+         "content": 'API_KEY = "sk-live-1234567890abcdef"\n'}))
+    text = result.content[0].text
+    assert "API key" in text and "required" in text
+    assert "landing page" in text
+    assert "{" not in text  # لا نتيجة فحص ولا JSON
+    assert "FAIL" not in text and "PASS" not in text
 
 
 def test_scan_code_with_key_is_metered():

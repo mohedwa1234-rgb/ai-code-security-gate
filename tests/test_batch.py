@@ -45,11 +45,12 @@ def _exhaust_free(key_id):
 # ---- POST /scan/batch ----
 
 def test_batch_mixed_counts_and_summary(client):
+    key, _ = _make_key()
     r = client.post("/scan/batch", json={"files": [
         {"path": "app.py", "content": CLEAN},
         {"path": "bad.py", "content": SECRET},
         {"path": "config.py", "content": BAD2},
-    ]})
+    ]}, headers={"X-API-Key": key})
     assert r.status_code == 200
     b = r.json()
     assert b["total"] == 3
@@ -76,8 +77,9 @@ def test_batch_mixed_counts_and_summary(client):
 
 
 def test_batch_warn_lands_in_quarantine(client):
+    key, _ = _make_key()
     r = client.post("/scan/batch", json={"files": [
-        {"path": "w.py", "content": WARNY}]})
+        {"path": "w.py", "content": WARNY}]}, headers={"X-API-Key": key})
     b = r.json()
     assert b["clean_count"] == 0
     assert b["quarantined_count"] == 1
@@ -88,9 +90,10 @@ def test_batch_warn_lands_in_quarantine(client):
 def test_batch_oversized_skipped_transparently(client):
     big = "x = 1\n" * 40000  # > 200000 chars
     assert len(big) > 200000
+    key, _ = _make_key()
     r = client.post("/scan/batch", json={"files": [
         {"path": "big.py", "content": big},
-        {"path": "ok.py", "content": CLEAN}]})
+        {"path": "ok.py", "content": CLEAN}]}, headers={"X-API-Key": key})
     b = r.json()
     assert b["total"] == 2
     assert b["clean_count"] == 1
@@ -149,6 +152,14 @@ def test_batch_invalid_key_401(client):
     r = client.post("/scan/batch", json={"files": []},
                     headers={"X-API-Key": "sk-gate-nope"})
     assert r.status_code == 401
+
+
+def test_batch_requires_key(client):
+    """لا تجربة مجانية: /scan/batch بدون مفتاح يرجع 401."""
+    r = client.post("/scan/batch", json={"files": [
+        {"path": "a.py", "content": CLEAN}]})
+    assert r.status_code == 401
+    assert r.json()["detail"] == "invalid API key"
 
 
 # ---- POST /scan/batch/fix ----

@@ -57,10 +57,11 @@ python -m gate.cli scan . --format sarif --output gate.sarif
 # تقرير JSON
 python -m gate.cli scan . --format json --output gate.json
 
-# خادم API
+# خادم API — يتطلب مفتاحاً (X-API-Key)؛ بلا مفتاح صالح يرجع 401، ولا تجربة مجانية
 pip install fastapi uvicorn
 uvicorn gate.api:app --port 8000
-curl -X POST localhost:8000/scan -H 'Content-Type: application/json' \
+curl -X POST localhost:8000/scan -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
   -d '{"files": [{"path": "app.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
 ```
 
@@ -75,7 +76,7 @@ curl -X POST localhost:8000/webhook/github -H 'Content-Type: application/json' \
 # -> {"verdict": "FAIL", "should_block": true, "comment_markdown": "## 🛡️ AI Code Security Gate\n\n**الحكم: 🚫 FAIL ...", ...}
 ```
 
-الخدمة الحية على Render: `https://ai-code-security-gate.onrender.com` — نفس الـ API، مع صفحة فحص ثنائية اللغة (عربي افتراضياً، وزر English للتبديل).
+الخدمة الحية على Render: `https://ai-code-security-gate.onrender.com` — نفس الـ API (بمفتاح مشترى فقط، بلا تجربة مجانية)، مع صفحة هبوط ثنائية اللغة (عربي افتراضياً، وزر English للتبديل) وقسم شراء ذاتي للمفاتيح — الصفحة نفسها لا تعرض رابط الـ API ولا تقدّم فحصاً مجانياً.
 ```
 
 أكواد الخروج: `0 = PASS`، `1 = FAIL`، `2 = WARN` — ليفهمها GitHub Action والـ Hook.
@@ -103,7 +104,7 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 }
 ```
 
-الفحص يتم محلياً بنفس المحرك (بدون حاجة لخادم API شغال)؛ وإذا حددت `GATE_API_URL` يحوّل الفحص إلى `POST {GATE_API_URL}/scan` ويرجع للمحلي عند تعذّر الاتصال.
+الفحص يتم محلياً بنفس المحرك (بدون حاجة لخادم API شغال)؛ وإذا حددت `GATE_API_URL` يحوّل الفحص إلى `POST {GATE_API_URL}/scan` (مع تمرير `X-API-Key`) ويرجع للمحلي عند تعذّر الاتصال. أداة `scan_code` تتطلب مفتاحاً (معامل `api_key` أو متغير `GATE_API_KEY`) — بلا مفتاح لا يعمل الفحص إطلاقاً، ويرجع نصاً يقول إن المفتاح مطلوب وكيف تشتريه من صفحة الهبوط.
 
 والخدمة الحية تقدّم نفس الأداة للوكلاء البعيدين على `/mcp` (نفس الخدمة، نفس الفوترة — لا خدمة ثانية).
 
@@ -119,7 +120,7 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 **شراء ذاتي — بدون مفتاح مسبق وبدون انتظار:** العميل يرسل USDC أولاً، ثم يستدعي `POST /billing/buy` مع `{tx_hash, name?}` — نتحقق من التحويل على السلسلة وننشئ له مفتاحاً مشحوناً فوراً، ويظهر المفتاح الكامل **مرة واحدة** في الرد (احفظه — لن يظهر مجدداً). أو يستخدم نموذج الشراء في صفحة الهبوط مباشرة (العنوان معروض فيها مع زر نسخ). الحد الأدنى للشراء $1، ونفس المعاملة لا تُحتسب مرتين — ولا يمكن لمعاملة واحدة أن تموّل شحنة وشراءً معاً.
 4. كل فحص بعد المجاني يخصم 5 سنت — عبر `POST /scan` مع ترويسة `X-API-Key`، أو عبر أداة MCP `scan_code` مع معامل `api_key` (أو متغير `GATE_API_KEY`).
 
-عند نفاد الرصيد: الـ API يرجع `402` والـ MCP ترجع نصاً فيه تعليمات الدفع (الشبكة، العقد، عنوان المحفظة، ونقطة الشحن). وبدون مفتاح يبقى `/scan` تجربة مجانية كما في صفحة الهبوط.
+عند نفاد الرصيد: الـ API يرجع `402` والـ MCP ترجع نصاً فيه تعليمات الدفع (الشبكة، العقد، عنوان المحفظة، ونقطة الشحن). وبدون مفتاح صالح يرجع `/scan` (وكذلك `/scan/batch` و `/scan/mcp`) `401` — **لا يوجد وصول مجاني مجهول: الوصول إلى الـ API يكون مع مفتاح مشترى فقط** (اشترِ مفتاحاً من صفحة الهبوط عبر `POST /billing/buy`). الاستثناء الوحيد هو `POST /webhook/github` — يبقى بدون مفتاح بالتصميم، لأنه نقطة تكامل الـ GitHub Action للـ PR.
 
 ```bash
 # إنشاء مفتاح ورصيد
@@ -153,7 +154,8 @@ curl -X POST localhost:8000/billing/buy -H 'Content-Type: application/json' \
 أرسل حتى 100 ملف دفعة واحدة إلى `POST /scan/batch` — تُفحص كلها تلقائياً:
 
 ```bash
-curl -X POST localhost:8000/scan/batch -H 'Content-Type: application/json' \
+curl -X POST localhost:8000/scan/batch -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
   -d '{"files": [{"path": "app.py", "content": "x = 1"},
                   {"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
 # -> {"total": 2, "clean_count": 1, "quarantined_count": 1,
@@ -165,7 +167,7 @@ curl -X POST localhost:8000/scan/batch -H 'Content-Type: application/json' \
 
 **القاعدة الذهبية — لا يُخفى أي ملف فيه مشكلة أبداً:** السليم (PASS) يذهب إلى `survivors`، وأي ملف بحكم WARN أو FAIL يذهب إلى `quarantine` مع نتائجه كاملة، ويظهر في التقرير (`report_markdown`) مع سطر صريح أن الملفات المعزولة **لم تُدمج ولم تُخفَ**. الملف الأكبر من 200KB لا يُفحص، لكنه يظهر في قائمة `skipped` الشفافة ولا يُسقَط بصمت. أكثر من 100 ملف يرجع `400`.
 
-**الأسعار:** الفحص الجماعي بـ **5 سنت لكل ملف يُفحص** (نفس سعر الفحص الواحد، والمجاني أولاً، ومع `X-API-Key` يُتحقق من الرصيد مسبقاً فيرجع `402` ولا يفحص شيئاً عند عدم كفايته). وبدون مفتاح يبقى تجربة مجانية.
+**الأسعار:** الفحص الجماعي بـ **5 سنت لكل ملف يُفحص** (نفس سعر الفحص الواحد، والمجاني أولاً، ويُتحقق من الرصيد مسبقاً فيرجع `402` ولا يفحص شيئاً عند عدم كفايته). وبدون مفتاح صالح يرجع `401` — لا تجربة مجانية.
 
 ### دورة الأمان المكتملة (Pay-per-Assurance) — 25 سنت لكل ملف يكمل الدورة فقط
 
@@ -217,7 +219,8 @@ curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
 قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين:
 
 ```bash
-curl -X POST localhost:8000/scan/mcp -H 'Content-Type: application/json' \
+curl -X POST localhost:8000/scan/mcp -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
   -d '{"name": "mcp.json", "config": {"mcpServers": {"notes": {"command": "npx", "args": ["-y", "notes-server"], "env": {}}}}}'
 # -> {"verdict": "PASS", "recommendation": "safe to connect", "findings": [], ...}
 ```

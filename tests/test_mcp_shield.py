@@ -1,8 +1,10 @@
 """Tests for MCP Shield — فحص تكوينات MCP قبل اتصال الوكيل."""
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
-from gate import mcp_shield
+from gate import billing, mcp_shield
 
 CLEAN_CONFIG = {
     "mcpServers": {
@@ -73,11 +75,26 @@ URL_DESC_CONFIG = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _tmp_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("BILLING_DB", str(tmp_path / "billing.db"))
+    monkeypatch.setenv("PROVENANCE_DB", str(tmp_path / "provenance.db"))
+    monkeypatch.setenv("RECEIVING_WALLET",
+                       "0x1111111111111111111111111111111111111111")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    yield
+
+
 @pytest.fixture()
 def client():
     from gate.api import app
     with TestClient(app) as c:
         yield c
+
+
+def _make_key(name="client"):
+    key, _ = billing.create_key(name)
+    return key
 
 
 def _dump(config):
@@ -154,7 +171,8 @@ def test_non_mcp_text_returns_nothing():
 
 def test_endpoint_clean_safe_to_connect(client):
     r = client.post("/scan/mcp", json={"name": "mcp.json",
-                                       "config": CLEAN_CONFIG})
+                                       "config": CLEAN_CONFIG},
+                    headers={"X-API-Key": _make_key()})
     assert r.status_code == 200
     b = r.json()
     assert b["verdict"] == "PASS"
@@ -165,7 +183,8 @@ def test_endpoint_clean_safe_to_connect(client):
 
 def test_endpoint_poisoned_do_not_connect(client):
     r = client.post("/scan/mcp", json={"name": "mcp.json",
-                                       "config": POISONED_CONFIG})
+                                       "config": POISONED_CONFIG},
+                    headers={"X-API-Key": _make_key()})
     assert r.status_code == 200
     b = r.json()
     assert b["verdict"] == "FAIL"
@@ -176,7 +195,8 @@ def test_endpoint_poisoned_do_not_connect(client):
 
 def test_endpoint_broad_warns(client):
     r = client.post("/scan/mcp", json={"name": "mcp.json",
-                                       "config": BROAD_CONFIG})
+                                       "config": BROAD_CONFIG},
+                    headers={"X-API-Key": _make_key()})
     b = r.json()
     assert b["verdict"] == "WARN"
     assert b["recommendation"] == "connect with caution"
@@ -184,21 +204,32 @@ def test_endpoint_broad_warns(client):
 
 def test_endpoint_raw_text_config(client):
     r = client.post("/scan/mcp", json={"name": "mcp.json",
-                                       "config": _dump(CLEAN_CONFIG)})
+                                       "config": _dump(CLEAN_CONFIG)},
+                    headers={"X-API-Key": _make_key()})
     assert r.status_code == 200
     assert r.json()["verdict"] == "PASS"
 
 
 def test_endpoint_invalid_json_400(client):
     r = client.post("/scan/mcp", json={"name": "mcp.json",
-                                       "config": "{not json"})
+                                       "config": "{not json"},
+                    headers={"X-API-Key": _make_key()})
     assert r.status_code == 400
+
+
+def test_endpoint_requires_key(client):
+    """لا تجربة مجانية: /scan/mcp بدون مفتاح يرجع 401."""
+    r = client.post("/scan/mcp", json={"name": "mcp.json",
+                                       "config": CLEAN_CONFIG})
+    assert r.status_code == 401
+    assert r.json()["detail"] == "invalid API key"
 
 
 def test_scan_engine_covers_mcp_json_automatically(client):
     """ملف mcp.json عبر /scan العادي — الدرع يعمل تلقائياً."""
     r = client.post("/scan", json={"files": [
-        {"path": "mcp.json", "content": _dump(POISONED_CONFIG)}]})
+        {"path": "mcp.json", "content": _dump(POISONED_CONFIG)}]},
+        headers={"X-API-Key": _make_key()})
     b = r.json()
     assert b["verdict"] == "FAIL"
     assert any(f["rule_id"] == "MCP_TOOL_POISONING" for f in b["findings"])
@@ -208,7 +239,8 @@ def test_scan_engine_covers_mcp_json_automatically(client):
 def test_batch_covers_mcp_json(client):
     r = client.post("/scan/batch", json={"files": [
         {"path": "mcp.json", "content": _dump(CLEAN_CONFIG)},
-        {"path": "mcp.json", "content": _dump(POISONED_CONFIG)}]})
+        {"path": "mcp.json", "content": _dump(POISONED_CONFIG)}]},
+        headers={"X-API-Key": _make_key()})
     b = r.json()
     assert b["quarantined_count"] == 1
     assert b["quarantine"][0]["verdict"] == "FAIL"

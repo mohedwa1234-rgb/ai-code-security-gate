@@ -1,6 +1,7 @@
 """FastAPI service — نقطة اعتراض للوكلاء والـ PR.
-GET  /        -> صفحة فحص تفاعلية ثنائية اللغة (عربي / English) مع زر تبديل لغة،
-               وقسم "كيف يعمل النظام؟" وأمثلة API جاهزة للنسخ
+GET  /        -> صفحة هبوط ثنائية اللغة (عربي / English) مع زر تبديل لغة،
+               وقسم "كيف يعمل النظام؟" وقسم شراء ذاتي للمفاتيح —
+               الوصول إلى الـ API يكون مع مفتاح مشترى فقط، بلا فحص مجاني علني
 GET  /health
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
 POST /scan/batch  {files: [{path, content}]} (حتى 100 ملف) ->
@@ -63,26 +64,15 @@ code{word-break:break-all}
 .badge{font-size:20px;font-weight:bold}</style></head><body>
 <div class="top"><h1>🛡️ AI Code Security Gate</h1>
 <button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
-<p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — الصق كوداً، واحصل على حكم فوري:
-<b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
+<p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — اشترِ مفتاحاً وافحص كودك قبل الدمج:
+<b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور). الوصول إلى الـ API يكون مع مفتاح مشترى — لا استخدام مجاني علني.</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
 <h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
 <ol>
-<li data-i18n="how1"><b>أرسل الكود:</b> الصقه هنا، أو أرسله عبر الـ API، أو دعه يأتي تلقائياً من الـ Pull Request.</li>
+<li data-i18n="how1"><b>اشترِ مفتاحاً:</b> أرسل USDC واحصل على مفتاحك فوراً من قسم الشراء أدناه — بدون انتظار.</li>
 <li data-i18n="how2"><b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.</li>
 <li data-i18n="how3"><b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.</li>
 </ol>
-<textarea id="code" placeholder="API_KEY = &quot;sk-live-1234567890abcdef&quot;&#10;import os&#10;os.system(user_input)">import os
-API_KEY = os.environ.get("API_KEY")
-def greet(name):
-    return f"أهلاً {name}"</textarea><br><br>
-<button id="scanBtn" onclick="scan()" data-i18n="scan">افحص الكود الآن</button>
-<p id="verdict" class="badge"></p>
-<pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
-<h2 data-i18n="apiTitle">استخدام الـ API</h2>
-<p data-i18n="apiIntro">أرسل الكود من أي برنامج أو وكيل AI إلى هذا الرابط، وستصلك النتيجة فوراً:</p>
-<div class="api-box"><div class="row"><code id="apiBase">__ORIGIN__</code>
-<button class="copy" onclick="copyText(document.getElementById('apiBase').textContent, this)" data-i18n="copy">نسخ الرابط</button></div></div>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
 <p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
 <h2 data-i18n="shieldTitle">درع MCP — افحص التكوين قبل الاتصال</h2>
@@ -109,25 +99,16 @@ def greet(name):
 </div>
 </div>
 
-<p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
 const I18N = {
   ar: {
-    subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — الصق كوداً، واحصل على حكم فوري: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
+    subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور). الوصول إلى الـ API يكون مع مفتاح مشترى — لا استخدام مجاني علني.',
     policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
-    scan: 'افحص الكود الآن',
-    resultHere: 'النتيجة ستظهر هنا…',
-    secrets: 'أسرار',
-    apiWith: 'بـ',
     title: 'AI Code Security Gate — بوابة أمان الكود',
     howTitle: 'كيف يعمل النظام؟',
-    how1: '<b>أرسل الكود:</b> الصقه هنا، أو أرسله عبر الـ API، أو دعه يأتي تلقائياً من الـ Pull Request.',
+    how1: '<b>اشترِ مفتاحاً:</b> أرسل USDC واحصل على مفتاحك فوراً من قسم الشراء أدناه — بدون انتظار.',
     how2: '<b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.',
     how3: '<b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.',
-    apiTitle: 'استخدام الـ API',
-    apiIntro: 'أرسل الكود من أي برنامج أو وكيل AI إلى هذا الرابط، وستصلك النتيجة فوراً:',
-    apiNote: 'النتيجة تكون: verdict بقيمة PASS أو WARN أو FAIL، و should_block بقيمة true عند FAIL، مع comment_markdown جاهز للنشر على الـ PR.',
-    actionTitle: 'GitHub Action — انسخها إلى .github/workflows/security-gate.yml',
     batchTitle: 'الفحص الجماعي وقائمة العزل',
     batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
     shieldTitle: 'درع MCP — افحص التكوين قبل الاتصال',
@@ -146,26 +127,16 @@ const I18N = {
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
     copyAddr: 'نسخ العنوان',
-    copy: 'نسخ الرابط',
-    copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
   },
   en: {
-    subtitle: 'AI-generated code security gate — paste code and get an instant verdict: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
+    subtitle: 'AI-generated code security gate — buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked). API access comes with a purchased key — no free public use.',
     policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
-    scan: 'Scan code now',
-    resultHere: 'The result will appear here…',
-    secrets: 'Secrets',
-    apiWith: 'with',
     title: 'AI Code Security Gate',
     howTitle: 'How does it work?',
-    how1: '<b>Send the code:</b> paste it here, send it via the API, or let it arrive automatically from a Pull Request.',
+    how1: '<b>Buy a key:</b> send USDC and get your key instantly from the buy section below — no waiting.',
     how2: '<b>The gate scans it:</b> looking for exposed secrets, SQL injection, command injection, eval/exec and more — with Semgrep, Gitleaks, Bandit and built-in detectors.',
     how3: '<b>It issues a verdict:</b> <b>PASS</b> means ready to ship, <b>WARN</b> passes with a warning, <b>FAIL</b> means merging is blocked — with a comment ready to post on the PR.',
-    apiTitle: 'Using the API',
-    apiIntro: 'Send code from any program or AI agent to this URL and get the result instantly:',
-    apiNote: 'The result contains: verdict (PASS, WARN or FAIL), should_block (true on FAIL), and comment_markdown ready to post on the PR.',
-    actionTitle: 'GitHub Action — copy into .github/workflows/security-gate.yml',
     batchTitle: 'Batch scanning & quarantine list',
     batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: a complete assurance cycle (fix + re-scan + independent double verification + provenance record) at 25¢ per file that completes the cycle, only after you confirm before any charge. End-to-end cost per file from scan to completed fix: 30¢ (5¢ scan + 25¢ cycle). Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
     shieldTitle: 'MCP Shield — check the config before connecting',
@@ -184,8 +155,6 @@ const I18N = {
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
     copyAddr: 'Copy address',
-    copy: 'Copy link',
-    copyExample: 'Copy example',
     copied: 'Copied ✓'
   }
 };
@@ -204,15 +173,9 @@ function applyLang(){
     if (t[k] !== undefined) el.placeholder = t[k];
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
-  document.getElementById('apiWith').textContent = t.apiWith;
   localStorage.setItem('gate-lang', lang);
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
-function fillOrigin(){
-  document.querySelectorAll('#apiBase').forEach(el => {
-    el.textContent = el.textContent.split('__ORIGIN__').join(window.location.origin);
-  });
-}
 function copyText(text, btn){
   const done = () => {
     const old = btn.textContent;
@@ -229,7 +192,6 @@ function fallbackCopy(text, done){
   try { document.execCommand('copy'); done(); } catch (e) {}
   document.body.removeChild(ta);
 }
-function copyExample(id, btn){ copyText(document.getElementById(id).textContent, btn); }
 function fillWallet(){
   const payTo = document.getElementById('payTo');
   if (!payTo) return;
@@ -264,21 +226,10 @@ async function buyKey(){
     res.style.display = 'block';
   } catch (e) { msg.textContent = I18N[lang].buyError; }
 }
-async function scan(){
-  const code = document.getElementById('code').value;
-  const r = await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({files:[{path:'app.py',content:code}]})});
-  const d = await r.json();
-  const emoji = d.verdict==='PASS'?'✅':d.verdict==='FAIL'?'🚫':'⚠️';
-  document.getElementById('verdict').textContent = emoji+' '+d.verdict+' — Critical: '+d.counts.critical+' | High: '+d.counts.high+' | '+I18N[lang].secrets+': '+d.secrets;
-  document.getElementById('out').textContent = JSON.stringify(d,null,2);
-}
-fillOrigin();
 fillWallet();
 applyLang();
 </script>
-<p><a href="/health">health</a> ·
-API: <code>POST /scan</code> <span id="apiWith">بـ</span> <code>{files: [{path, content}]}</code></p>
+<p><a href="/health">health</a></p>
 </body></html>"""
 
 class FileIn(BaseModel):
@@ -302,21 +253,17 @@ def health():
 @app.post("/scan")
 def scan_code(payload: ScanIn,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
-    """فحص فوري. بدون مفتاح: تجربة مجانية (كما في صفحة الهبوط).
-    مع X-API-Key: يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح،
-    وعند نفاد الرصيد يرجع 402 مع تعليمات الدفع بـ USDC على Base."""
-    billing_info = None
-    if x_api_key:
-        row = billing.verify_key(x_api_key)
-        if row is None:
-            raise HTTPException(status_code=401, detail="invalid API key")
-        try:
-            billing_info = billing.charge(row["id"], endpoint="scan")
-        except billing.InsufficientBalance as e:
-            raise HTTPException(
-                status_code=402,
-                detail=billing.payment_instructions(e.balance_cents,
-                                                    e.free_scans_left))
+    """فحص فوري — يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية).
+    يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح، وعند نفاد الرصيد
+    يرجع 402 مع تعليمات الدفع بـ USDC على Base."""
+    row = _require_key(x_api_key)
+    try:
+        billing_info = billing.charge(row["id"], endpoint="scan")
+    except billing.InsufficientBalance as e:
+        raise HTTPException(
+            status_code=402,
+            detail=billing.payment_instructions(e.balance_cents,
+                                                e.free_scans_left))
     findings = []
     for f in payload.files:
         findings.extend(_scan_text(f.path, f.content))
@@ -326,9 +273,8 @@ def scan_code(payload: ScanIn,
     decision = decide(findings, policy)
     result = {"verdict": decision["verdict"], "counts": decision["counts"],
               "secrets": decision["secrets"], "reasons": decision["reasons"],
-              "findings": findings, "files_scanned": len(payload.files)}
-    if billing_info is not None:
-        result["billing"] = billing_info
+              "findings": findings, "files_scanned": len(payload.files),
+              "billing": billing_info}
     return result
 
 
@@ -419,11 +365,11 @@ class BatchIn(BaseModel):
 @app.post("/scan/batch")
 def scan_batch(payload: BatchIn,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
-    """فحص جماعي تلقائي حتى 100 ملف. PASS → الناجون، WARN/FAIL → العزل
-    (ظاهر دائماً مع النتائج). الملف الأكبر من 200KB يُتخطى بشفافية في
-    قائمة `skipped` ولا يُخفى. مع X-API-Key يُخصم 5 سنت لكل ملف يُفحص
-    (المجاني أولاً)؛ ويُتحقق من الرصيد مسبقاً فيرجع 402 ولا يفحص شيئاً
-    عند عدم كفايته. بدون مفتاح: تجربة مجانية."""
+    """فحص جماعي تلقائي حتى 100 ملف — يتطلب X-API-Key صالحاً (بدونه 401؛
+    لا تجربة مجانية). PASS → الناجون، WARN/FAIL → العزل (ظاهر دائماً مع
+    النتائج). الملف الأكبر من 200KB يُتخطى بشفافية في قائمة `skipped`
+    ولا يُخفى. يُخصم 5 سنت لكل ملف يُفحص (المجاني أولاً)؛ ويُتحقق من
+    الرصيد مسبقاً فيرجع 402 ولا يفحص شيئاً عند عدم كفايته."""
     if len(payload.files) > MAX_BATCH_FILES:
         raise HTTPException(
             status_code=400,
@@ -439,39 +385,36 @@ def scan_batch(payload: BatchIn,
         else:
             to_scan.append(f)
 
-    key_row = None
-    if x_api_key:
-        key_row = _require_key(x_api_key)
-        # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
-        free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
-        payable = max(0, len(to_scan) - free_left)
-        required = payable * billing.PRICE_PER_SCAN_CENTS
-        if key_row["balance_cents"] < required:
-            raise HTTPException(status_code=402, detail={
-                "error": "insufficient_balance",
-                "message": ("Batch not scanned: balance cannot cover the whole batch. "
-                            "Top up USDC to continue."),
-                "required_cents": required,
-                "available_cents": key_row["balance_cents"],
-                "free_scans_left": free_left,
-                "files_to_scan": len(to_scan),
-                "price_cents": billing.PRICE_PER_SCAN_CENTS,
-                "pay": billing.payment_instructions(
-                    key_row["balance_cents"], free_left)["pay"],
-            })
+    key_row = _require_key(x_api_key)
+    # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
+    free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
+    payable = max(0, len(to_scan) - free_left)
+    required = payable * billing.PRICE_PER_SCAN_CENTS
+    if key_row["balance_cents"] < required:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_balance",
+            "message": ("Batch not scanned: balance cannot cover the whole batch. "
+                        "Top up USDC to continue."),
+            "required_cents": required,
+            "available_cents": key_row["balance_cents"],
+            "free_scans_left": free_left,
+            "files_to_scan": len(to_scan),
+            "price_cents": billing.PRICE_PER_SCAN_CENTS,
+            "pay": billing.payment_instructions(
+                key_row["balance_cents"], free_left)["pay"],
+        })
 
     survivors, quarantine = [], []
     charged_total = 0
     for f in to_scan:
-        if key_row is not None:
-            try:
-                info = billing.charge(key_row["id"], endpoint="scan/batch")
-            except billing.InsufficientBalance as e:
-                raise HTTPException(
-                    status_code=402,
-                    detail=billing.payment_instructions(e.balance_cents,
-                                                        e.free_scans_left))
-            charged_total += info["charged_cents"]
+        try:
+            info = billing.charge(key_row["id"], endpoint="scan/batch")
+        except billing.InsufficientBalance as e:
+            raise HTTPException(
+                status_code=402,
+                detail=billing.payment_instructions(e.balance_cents,
+                                                    e.free_scans_left))
+        charged_total += info["charged_cents"]
         verdict, findings = _scan_one(f.path, f.content, policy)
         if verdict == "PASS":
             survivors.append({"path": f.path, "verdict": verdict})
@@ -480,9 +423,8 @@ def scan_batch(payload: BatchIn,
                                "findings": findings,
                                "fix_price_cents": fixer.CYCLE_PRICE_CENTS})
 
-    if key_row is not None:
-        telemetry.record_batch_scan(key_row["id"], len(to_scan),
-                                    len(survivors), quarantine)
+    telemetry.record_batch_scan(key_row["id"], len(to_scan),
+                                len(survivors), quarantine)
 
     fix_offer = {
         "price_per_file_cents": fixer.CYCLE_PRICE_CENTS,
@@ -511,11 +453,10 @@ def scan_batch(payload: BatchIn,
             len(payload.files), len(to_scan), len(survivors), len(quarantine),
             skipped, survivors, quarantine, fix_offer),
     }
-    if key_row is not None:
-        fresh = billing.verify_key(x_api_key)
-        info = billing.balance_info(fresh)
-        info["charged_cents"] = charged_total
-        result["billing"] = info
+    fresh = billing.verify_key(x_api_key)
+    info = billing.balance_info(fresh)
+    info["charged_cents"] = charged_total
+    result["billing"] = info
     return result
 
 
@@ -748,11 +689,14 @@ class McpScanIn(BaseModel):
 
 
 @app.post("/scan/mcp")
-def scan_mcp(payload: McpScanIn):
+def scan_mcp(payload: McpScanIn,
+             x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """درع MCP: افحص تكوين MCP (mcp.json) قبل أن يتصل وكيلك بأي خادم
     خارجي — تسميم أدوات، استدعاء Shell، أسرار في env، صلاحيات مفرطة.
-    يرجع حكماً وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال
-    فقط: لا يستطيع كشف خادم يتحوّل إلى خبيث أثناء التشغيل."""
+    يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية). يرجع حكماً
+    وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال فقط: لا يستطيع
+    كشف خادم يتحوّل إلى خبيث أثناء التشغيل."""
+    _require_key(x_api_key)
     if isinstance(payload.config, str):
         try:
             config = json.loads(payload.config)
