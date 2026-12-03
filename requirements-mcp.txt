@@ -1,0 +1,3 @@
+# متطلبات خادم MCP فقط (mcp_server.py) — لا تلزم لخدمة الـ API على Render.
+fastmcp>=2.0
+pyyaml>=6.0
