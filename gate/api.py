@@ -69,6 +69,88 @@ def greet(name):
 <div class="api-box"><div class="row"><b>POST /webhook/github</b>
 <button class="copy" onclick="copyExample('curlHook', this)" data-i18n="copyExample">نسخ المثال</button></div>
 <pre id="curlHook">curl -X POST __ORIGIN__/webhook/github -H 'Content-Type: application/json' -d '{"repository": "owner/repo", "pull_number": 12, "files": [{"path": "app.py", "content": "x = 1"}]}'</pre></div>
+<div class="api-box"><div class="row"><b data-i18n="actionTitle">GitHub Action — انسخها إلى .github/workflows/security-gate.yml</b>
+<button class="copy" onclick="copyExample('actionYaml', this)" data-i18n="copyExample">نسخ المثال</button></div>
+<pre id="actionYaml"># مثال جاهز للنسخ — للعميل: انسخ هذا الملف إلى مستودعك في
+# .github/workflows/security-gate.yml
+# يفحص ملفات الـ PR عبر الـ API الحي، يعلّق بالحكم، ويفشل الـ job عند FAIL.
+# لاحظ: هذا المثال لا يحتاج أي كود من البوابة داخل مستودعك — الفحص يتم عبر
+# POST /webhook/github على الخدمة الحية، على عكس ملف
+# .github/workflows/security-gate.yml في هذا المستودع، فهو فحص ذاتي لهذا
+# المستودع نفسه ويشغّل python -m gate.cli (يحتاج مجلد gate/ في المستودع).
+#
+# لمنع الدمج فعلاً: فعّل Branch protection على main واجعل check
+# "AI Code Security Gate" مطلوباً (Required status checks) — فشل الـ job
+# وحده لا يمنع الدمج بدون ذلك.
+name: AI Code Security Gate
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      GATE_URL: https://ai-code-security-gate.onrender.com
+    steps:
+      - name: Scan PR files and block on FAIL
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const gateUrl = process.env.GATE_URL;
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            const payloadFiles = [];
+            for (const f of files.slice(0, 50)) {
+              if (f.status === 'removed') continue;
+              try {
+                const res = await github.rest.repos.getContent({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  path: f.filename,
+                  ref: pr.head.sha,
+                });
+                if (Array.isArray(res.data) || res.data.encoding !== 'base64') continue;
+                const content = Buffer.from(res.data.content, 'base64').toString('utf8');
+                if (content.length &gt; 200000) continue; // تجاهل الملفات الضخمة
+                payloadFiles.push({ path: f.filename, content });
+              } catch (e) {
+                core.warning(`Skipped ${f.filename}: ${e.message}`);
+              }
+            }
+            const r = await fetch(`${gateUrl}/webhook/github`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                repository: `${context.repo.owner}/${context.repo.repo}`,
+                pull_number: pr.number,
+                files: payloadFiles,
+              }),
+            });
+            if (!r.ok) {
+              core.setFailed(`Security Gate API error: HTTP ${r.status}`);
+              return;
+            }
+            const data = await r.json();
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              body: data.comment_markdown,
+            });
+            if (data.should_block) {
+              core.setFailed(`AI Code Security Gate: FAIL — merging is blocked. ${data.reasons.join('; ')}`);
+            } else {
+              core.info(`AI Code Security Gate: ${data.verdict}`);
+            }
+</pre></div>
+
 <p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
 const I18N = {
@@ -87,6 +169,7 @@ const I18N = {
     apiTitle: 'استخدام الـ API',
     apiIntro: 'أرسل الكود من أي برنامج أو وكيل AI إلى هذا الرابط، وستصلك النتيجة فوراً:',
     apiNote: 'النتيجة تكون: verdict بقيمة PASS أو WARN أو FAIL، و should_block بقيمة true عند FAIL، مع comment_markdown جاهز للنشر على الـ PR.',
+    actionTitle: 'GitHub Action — انسخها إلى .github/workflows/security-gate.yml',
     copy: 'نسخ الرابط',
     copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
@@ -106,6 +189,7 @@ const I18N = {
     apiTitle: 'Using the API',
     apiIntro: 'Send code from any program or AI agent to this URL and get the result instantly:',
     apiNote: 'The result contains: verdict (PASS, WARN or FAIL), should_block (true on FAIL), and comment_markdown ready to post on the PR.',
+    actionTitle: 'GitHub Action — copy into .github/workflows/security-gate.yml',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
