@@ -29,7 +29,7 @@ import urllib.request
 
 from fastmcp import FastMCP
 
-from gate import billing, detectors
+from gate import billing, detectors, mcp_shield
 from gate.policy import decide, load_policy
 
 mcp = FastMCP("ai-code-security-gate")
@@ -41,7 +41,8 @@ def _scan_local(files: list[dict]) -> dict:
     """نفس منطق POST /scan في gate/api.py — بدون HTTP."""
     findings = []
     for f in files:
-        findings.extend(detectors.scan_text(f["path"], f["content"]))
+        # الكاشفات المدمجة + درع MCP (لتكوينات mcp.json تلقائياً)
+        findings.extend(mcp_shield.scan_text_full(f["path"], f["content"]))
     decision = decide(findings, load_policy())
     return {
         "verdict": decision["verdict"],

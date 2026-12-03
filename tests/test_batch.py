@@ -15,6 +15,7 @@ BAD2 = 'DB_PASSWORD = "supersecret123"\n'
 @pytest.fixture(autouse=True)
 def _tmp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("BILLING_DB", str(tmp_path / "billing.db"))
+    monkeypatch.setenv("PROVENANCE_DB", str(tmp_path / "provenance.db"))
     monkeypatch.setenv("RECEIVING_WALLET",
                        "0x1111111111111111111111111111111111111111")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -61,13 +62,13 @@ def test_batch_mixed_counts_and_summary(client):
     for q in b["quarantine"]:
         assert q["verdict"] == "FAIL"
         assert q["findings"]
-        assert q["fix_price_cents"] == 3
+        assert q["fix_price_cents"] == 25
     assert b["summary_ar"] == ("تم فحص 3 ملف، 1 سليم، 2 تم عزلهم "
                                "(ولم يتم دمجهم لحمايتك)")
     assert "2 quarantined" in b["summary_en"]
-    assert b["fix_offer"]["price_per_file_cents"] == 3
+    assert b["fix_offer"]["price_per_file_cents"] == 25
     assert b["fix_offer"]["quarantined_count"] == 2
-    assert b["fix_offer"]["total_price_cents"] == 6
+    assert b["fix_offer"]["total_price_cents"] == 50
     md = b["report_markdown"]
     assert "لم تُدمج ولم تُخفَ" in md
     assert "bad.py" in md and "SECRET_GENERIC_API_KEY" in md
@@ -176,15 +177,17 @@ def test_fix_awaiting_confirmation_charges_nothing(client, monkeypatch):
     assert r.status_code == 200
     b = r.json()
     assert b["status"] == "awaiting_confirmation"
-    assert b["price_per_file_cents"] == 3
+    assert b["price_per_file_cents"] == 25
     assert b["file_count"] == 1
-    assert b["total_price_cents"] == 3
-    assert "3 سنت" in b["explanation_ar"]
+    assert b["total_price_cents"] == 25
+    assert b["end_to_end_per_file_cents"] == 30  # 5 scan + 25 cycle
+    assert "25 سنت" in b["explanation_ar"]
+    assert "30 سنتاً" in b["explanation_ar"]
     assert calls == []  # fixer never called
     assert billing.verify_key(key)["balance_cents"] == 100
 
 
-def test_fix_confirmed_clean_fix_charges_3c(client, monkeypatch):
+def test_fix_confirmed_clean_fix_charges_25c_cycle(client, monkeypatch):
     key, _ = _key_with_balance(100)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(fixer, "fix_code",
@@ -198,10 +201,26 @@ def test_fix_confirmed_clean_fix_charges_3c(client, monkeypatch):
     assert [x["path"] for x in b["fixed"]] == ["bad.py"]
     assert b["fixed"][0]["content"] == CLEAN
     assert b["still_quarantined"] == []
-    assert b["charged_cents"] == 3
+    assert b["charged_cents"] == 25
     assert b["files_charged"] == 1
-    assert b["new_balance_cents"] == 97
-    assert "تم إصلاح 1 من أصل 1" in b["summary_ar"]
+    assert b["new_balance_cents"] == 75
+    assert "تم إكمال دورة الأمان لـ 1 من أصل 1" in b["summary_ar"]
+    # double verification is reported and verifiable
+    assert b["fixed"][0]["detected_by"] == ["builtin-engine"]
+    assert "builtin-engine" in b["fixed"][0]["verified_by"]
+    assert "ast-verifier" in b["fixed"][0]["verified_by"]
+    assert b["fixed"][0]["cycle_price_cents"] == 25
+    # provenance record written for the completed cycle
+    assert b["fixed"][0]["provenance_record_id"] is not None
+    assert b["fixed"][0]["provenance_record_hash"]
+    prov = client.get("/provenance", headers={"X-API-Key": key})
+    assert prov.status_code == 200
+    assert len(prov.json()["records"]) == 1
+    assert prov.json()["records"][0]["file_sha256_after"] is not None
+    assert prov.json()["records"][0]["cycle_price_cents"] == 25
+    v = client.get("/provenance/verify", headers={"X-API-Key": key})
+    assert v.json() == {"valid": True, "records_checked": 1,
+                        "first_bad_id": None}
 
 
 def test_fix_still_bad_stays_quarantined_no_charge(client, monkeypatch):
@@ -245,7 +264,7 @@ def test_fix_fixer_returns_none_no_charge(client, monkeypatch):
 def test_fix_insufficient_balance_402_fixes_nothing(client, monkeypatch):
     key, key_id = _make_key()
     _exhaust_free(key_id)
-    billing.credit(key_id, 5)  # only 5c, need 6c for 2 files
+    billing.credit(key_id, 5)  # only 5c, need 50c for 2 cycles
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     calls = []
     monkeypatch.setattr(fixer, "fix_code",
@@ -258,7 +277,7 @@ def test_fix_insufficient_balance_402_fixes_nothing(client, monkeypatch):
                     headers={"X-API-Key": key})
     assert r.status_code == 402
     detail = r.json()["detail"]
-    assert detail["required_cents"] == 6
+    assert detail["required_cents"] == 50
     assert detail["available_cents"] == 5
     assert calls == []
     assert billing.verify_key(key)["balance_cents"] == 5

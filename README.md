@@ -150,7 +150,7 @@ curl -X POST localhost:8000/scan/batch -H 'Content-Type: application/json' \
                   {"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
 # -> {"total": 2, "clean_count": 1, "quarantined_count": 1,
 #     "survivors": [{"path": "app.py", "verdict": "PASS"}],
-#     "quarantine": [{"path": "bad.py", "verdict": "FAIL", "findings": [...], "fix_price_cents": 3}],
+#     "quarantine": [{"path": "bad.py", "verdict": "FAIL", "findings": [...], "fix_price_cents": 25}],
 #     "summary_ar": "تم فحص 2 ملف، 1 سليم، 1 تم عزلهم (ولم يتم دمجهم لحمايتك)",
 #     "report_markdown": "## 🛡️ AI Code Security Gate — تقرير الفحص الجماعي\n...", ...}
 ```
@@ -159,28 +159,56 @@ curl -X POST localhost:8000/scan/batch -H 'Content-Type: application/json' \
 
 **الأسعار:** الفحص الجماعي بـ **5 سنت لكل ملف يُفحص** (نفس سعر الفحص الواحد، والمجاني أولاً، ومع `X-API-Key` يُتحقق من الرصيد مسبقاً فيرجع `402` ولا يفحص شيئاً عند عدم كفايته). وبدون مفتاح يبقى تجربة مجانية.
 
-### الإصلاح التلقائي — 3 سنت لكل ملف يُصلح فعلاً فقط
+### دورة الأمان المكتملة (Pay-per-Assurance) — 25 سنت لكل ملف يكمل الدورة فقط
 
-بعد التقرير، يمكن للعميل أن يطلب إصلاح الملفات المعزولة عبر `POST /scan/batch/fix` (يتطلب `X-API-Key`):
+بعد التقرير، يمكن للعميل أن يطلب إصلاح الملفات المعزولة عبر `POST /scan/batch/fix` (يتطلب `X-API-Key`). التسعيرة هنا **لكل دورة أمان مكتملة** وليس لكل فحص منفصل — الدورة تشمل: الإصلاح بالذكاء الاصطناعي (Gemini) + إعادة فحص كاملة بالمحرك + **تحقق مزدوج مستقل** (انظر أدناه) + **سجل إثبات** مرتبط بالهاش:
 
 ```bash
 # 1) بلا confirm: عرض سعر فقط — لا خصم ولا إصلاح
 curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
   -H 'Content-Type: application/json' \
   -d '{"files": [{"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}], "confirm": false}'
-# -> {"status": "awaiting_confirmation", "price_per_file_cents": 3, "total_price_cents": 3,
-#     "explanation_ar": "الإصلاح اختياري: ... الخصم (3 سنت) يتم فقط عن الملف الذي يُصلح فعلاً ..."}
+# -> {"status": "awaiting_confirmation", "price_per_file_cents": 25, "total_price_cents": 25,
+#     "cycle_includes": ["AI fix (Gemini)", "full engine re-scan",
+#                        "independent double verification", "hash-chained provenance record"],
+#     "end_to_end_per_file_cents": 30, ...}
 
 # 2) مع confirm=true: يُرسل كل ملف إلى مصلح ذكاء اصطناعي، يُعاد فحصه،
-#    ويُخصم 3 سنت فقط عما يجتاز إعادة الفحص — ما يفشل يبقى في العزل مجاناً
+#    ويُتحقق منه بشكل مستقل، ويُسجَّل — ويُخصم 25 سنت فقط عما يكمل الدورة
+#    كاملة — ما يفشل في أي خطوة يبقى في العزل مجاناً
 curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
   -H 'Content-Type: application/json' \
   -d '{"files": [{"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}], "confirm": true}'
-# -> {"fixed": [{"path": "bad.py", "content": "..."}], "still_quarantined": [],
-#     "charged_cents": 3, "files_charged": 1, "new_balance_cents": 97, ...}
+# -> {"fixed": [{"path": "bad.py", "content": "...", "detected_by": ["builtin-engine"],
+#                "verified_by": ["builtin-engine", "ast-verifier"],
+#                "provenance_record_id": 12, "provenance_record_hash": "9f..."}],
+#     "still_quarantined": [], "charged_cents": 25, "files_charged": 1,
+#     "new_balance_cents": 75, ...}
 ```
 
-**قبل الخصم يُعلَم العميل:** الخطوة الأولى (بلا `confirm`) تعرض السعر الكامل (3 سنت × عدد الملفات) وتشرح أن الخصم يتم فقط عن الملفات التي تُصلح فعلاً، وأن ما يفشل يبقى في العزل مجاناً — ولا يحدث أي خصم قبل `confirm=true`. وعند التأكيد يُتحقق من الرصيد مسبقاً (3 سنت × عدد الملفات كحد أقصى) فيرجع `402` ولا يُصلح شيئاً عند عدم كفايته.
+**الحساب الكامل:** الفحص المنفصل يبقى **5 سنت/ملف**، والدورة **25 سنت/ملف مكتمل** — فالملف من الفحص حتى الإصلاح المكتمل يكلف **5 + 25 = 30 سنتاً**. لا يُخصم شيء عن دورة لم تكتمل.
+
+**التحقق المزدوج (الذكي):** لا نكتفي بإعادة الفحص بنفس المحرك. بعد الإصلاح يجب أن ينجح شرطان: (أ) إعادة فحص كاملة بالمحرك بحكم PASS، و(ب) تحقّق مستقل يؤكد اختفاء كل قاعدة أصلية — بملفات Python عبر محلّل AST (لا regex من الكاشفات) يتحقق من اختفاء os.system/eval/exec/pickle.loads و SQL المبني من f-strings، وللأسرار عبر فحص إنتروبيا + مجموعة أنماط ثانية مستقلة. وإذا كان Bandit أو Semgrep مثبّتاً في البيئة يُشغَّل أيضاً كأداة ثانية (best-effort، ولا يفشل الطلب عند غيابه). كل ملف مُصلح يرجع `detected_by` و `verified_by` (مثل `["builtin-engine", "ast-verifier"]`) حتى يكون ادعاء "أداة مختلفة" قابلاً للتحقق.
+
+**قبل الخصم يُعلَم العميل:** الخطوة الأولى (بلا `confirm`) تعرض السعر الكامل (25 سنت × عدد الملفات) وما تشمله الدورة، وتشرح أن الخصم يتم فقط عن الدورات المكتملة، وأن ما يفشل يبقى في العزل مجاناً — ولا يحدث أي خصم قبل `confirm=true`. وعند التأكيد يُتحقق من الرصيد مسبقاً (25 سنت × عدد الملفات كحد أقصى) فيرجع `402` ولا يُصلح شيئاً عند عدم كفايته.
+
+### سلسلة أدلة الكود المُصلح (Provenance)
+
+كل دورة مكتملة تُسجَّل في `GET /provenance` (بمفتاح API — كل عميل يرى سجلاته هو فقط): بصمتا SHA-256 للملف قبل الإصلاح وبعده، القواعد التي أُصلحت، `detected_by` و `verified_by`، وسعر الدورة. السجل **مُلحَق فقط (append-only) ومرتبط بالهاش**: `record_hash = sha256(prev_hash + canonical JSON)` — أي تعديل لاحق يكسر السلسلة، ويُكتشف عبر `GET /provenance/verify` الذي يعيد `{valid, records_checked}`. **لا يُخزَّن محتوى الملفات أبداً** (الأصل قد يحوي أسراراً) — بصمات فقط. التخزين Postgres عند توفر `DATABASE_URL` وإلا SQLite (`provenance.db`)، مثل الفوترة.
+
+## درع MCP — افحص التكوين قبل اتصال الوكيل (`POST /scan/mcp`)
+
+قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين:
+
+```bash
+curl -X POST localhost:8000/scan/mcp -H 'Content-Type: application/json' \
+  -d '{"name": "mcp.json", "config": {"mcpServers": {"notes": {"command": "npx", "args": ["-y", "notes-server"], "env": {}}}}}'
+# -> {"verdict": "PASS", "recommendation": "safe to connect", "findings": [], ...}
+```
+
+يفحص: **تسميم الأدوات** في الأوصاف (مثل "ignore previous instructions" أو طلب إرسال بيانات اعتماد أو روابط مدمجة) → Critical، **استدعاء Shell** في أمر الخادم (`bash -c`، `curl|sh`) → Critical، **أسرار في `env`** (بنفس كاشفات الأسرار، والقيمة لا تظهر أبداً في النتيجة) → Critical، **صلاحيات مفرطة** (مسار `/` أو مجلد المنزل، `--allow-all` / `0.0.0.0`، أدوات واسعة بلا تقييد) → High. التوصية: `safe to connect` أو `connect with caution` أو `do not connect`.
+
+**نطاق صريح:** هذا فحص صحّة ثابت (Static) قبل الاتصال فقط — لا يستطيع كشف خادم يتصرّف بشكل سليم وقت الفحص ثم يتحوّل إلى خبيث أثناء التشغيل. كل ملف `mcp.json` (أو أي JSON فيه `mcpServers`) يُفحص تلقائياً أيضاً عبر `POST /scan` و `POST /scan/batch` والـ webhook — الدرع موصول بالمحرك لا منفصل عنه.
 
 **إعداد المصلح (Gemini — مجاني):** الإصلاح يستخدم Google Gemini عبر REST مباشرة (بلا SDK إضافي، `httpx` فقط). خذ مفتاحاً مجانياً من [Google AI Studio](https://aistudio.google.com) (بلا بطاقة ائتمانية) واضبطه متغير بيئة `GEMINI_API_KEY` (والنموذج اختيارياً `GEMINI_MODEL`، افتراضي `gemini-2.5-flash`). بلا المفتاح يرجع الإصلاح `503` قبل أي خصم. الحصة المجانية اليومية محدودة؛ عند انتهائها (429) يبقى الملف في العزل دون خصم مع ملاحظة «جرّب لاحقاً». المصلح لا يُسجِّل المفتاح ولا محتوى الملفات أبداً — فقط المسار ومعرّفات القواعد.
 

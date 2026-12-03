@@ -211,9 +211,9 @@ def charge(key_id: int, endpoint: str = "scan") -> dict:
 
 
 def charge_cents(key_id: int, cents: int, endpoint: str = "fix") -> dict:
-    """اخصم مبلغاً محدداً بالسنت من الرصيد (للإصلاح مثلاً: 3 سنت لكل ملف
-    تم إصلاحه فعلاً). لا يستهلك الفحوصات المجانية — الإصلاح مدفوع دائماً.
-    يرفع InsufficientBalance عند عدم كفاية الرصيد."""
+    """اخصم مبلغاً محدداً بالسنت من الرصيد (لدورة أمان مكتملة مثلاً:
+    25 سنت لكل ملف أكمل الدورة فعلاً). لا يستهلك الفحوصات المجانية —
+    الدورة مدفوعة دائماً. يرفع InsufficientBalance عند عدم كفاية الرصيد."""
     with _connect() as conn:
         row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
                        (key_id,)).fetchone()

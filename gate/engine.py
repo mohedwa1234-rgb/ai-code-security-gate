@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 import json, os, shutil, subprocess
-from . import detectors
+from . import detectors, mcp_shield
 from .policy import load_policy, decide
 
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -104,7 +104,14 @@ def scan(root: str, policy_path: str | None = None, use_external: bool = True):
     findings = []
     engines = ["builtin"]
     for f in files:
-        findings.extend(detectors.scan_file(f))
+        # الكاشفات المدمجة + درع MCP (لتكوينات mcp.json تلقائياً)
+        try:
+            with open(f, encoding="utf-8", errors="ignore") as fh:
+                findings.extend(mcp_shield.scan_text_full(f, fh.read()))
+        except OSError:
+            continue
+    if any(x.get("engine") == mcp_shield.ENGINE_NAME for x in findings):
+        engines.append("mcp-shield")
     if use_external:
         for name, fn in [("semgrep", _semgrep), ("bandit", _bandit), ("gitleaks", _gitleaks)]:
             try:

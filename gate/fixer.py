@@ -2,7 +2,9 @@
 
 يُستدعى فقط من POST /scan/batch/fix بعد تأكيد العميل (confirm=true) —
 أبداً أثناء الفحص. الإصلاح يرسل الملف إلى Gemini، ثم يُعاد فحص النتيجة
-محلياً: إذا صارت PASS يُخصم 3 سنت، وإلا يبقى الملف في العزل مجاناً.
+محلياً ويُتحقق منها بشكل مستقل (gate/verify.py): إذا صارت PASS ونجح
+التحقق المزدوج تُسجَّل دورة أمان مكتملة ويُخصم سعر الدورة (25 سنت)،
+وإلا يبقى الملف في العزل مجاناً.
 
 الإعداد: GEMINI_API_KEY (مفتاح مجاني من Google AI Studio — aistudio.google.com)،
 وGEMINI_MODEL (افتراضي gemini-2.5-flash، نموذج الكود المجاني).
@@ -23,7 +25,12 @@ logger = logging.getLogger("gate.fixer")
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-2.5-flash"
 FIX_TIMEOUT_SECONDS = 90
-FIX_PRICE_PER_FILE_CENTS = 3  # يُخصم فقط عن كل ملف ينجح إصلاحه ويجتاز إعادة الفحص
+# سعر "دورة الأمان المكتملة" (فحص + إصلاح + تحقق مزدوج + سجل إثبات):
+# 25 سنت لكل ملف يكمل الدورة فقط — لا يُخصم عن إصلاح فاشل أبداً.
+# الفحص المنفصل يبقى 5 سنت/ملف، فالملف الكامل من الفحص حتى الإصلاح
+# المكتمل يكلف 5 + 25 = 30 سنتاً.
+CYCLE_PRICE_CENTS = 25
+FIX_PRICE_PER_FILE_CENTS = CYCLE_PRICE_CENTS  # اسم قديم — للتوافق الداخلي
 
 
 class FixerUnavailable(Exception):

@@ -8,19 +8,28 @@ POST /scan/batch  {files: [{path, content}]} (حتى 100 ملف) ->
    fix_offer, summary_ar, summary_en, report_markdown} — فحص جماعي تلقائي
   مع قائمة عزل ظاهرة (لا يُخفى أي ملف فيه مشكلة أبداً)
 POST /scan/batch/fix  {files: [{path, content, findings?}], confirm} ->
-  إصلاح تلقائي بالذكاء الاصطناعي (Gemini) بـ 3 سنت لكل ملف يُصلح فعلاً
-  فقط؛ بلا confirm يرجع عرض السعر فقط دون خصم
+  دورة أمان مكتملة (فحص + إصلاح + تحقق مزدوج + سجل إثبات) بـ 25 سنت لكل
+  ملف يكمل الدورة فعلاً فقط؛ بلا confirm يرجع عرض السعر فقط دون خصم
+POST /scan/mcp  {name, config} -> فحص تكوين MCP قبل اتصال الوكيل بأي
+  خادم خارجي (تسميم أدوات / صلاحيات مفرطة) مع توصية اتصال
+GET  /provenance  (X-API-Key) -> سجلات الإثبات الخاصة بالمفتاح
+GET  /provenance/verify  (X-API-Key) -> التحقق من سلامة سلسلة الإثبات
 POST /webhook/github  {repository, pull_number, files: [{path, content}]}
   -> {verdict, should_block, comment_markdown} — نقطة اعتراض الـ PR
 تشغيل: uvicorn gate.api:app --port 8000
 هذه هي نواة خادم MCP لاحقاً: نفس المحرك، واجهة مختلفة.
 """
 from __future__ import annotations
+import hashlib
+import json
+import logging
 import os
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from . import billing, detectors, fixer, report
+
+logger = logging.getLogger("gate.api")
+from . import billing, detectors, fixer, mcp_shield, provenance, report, verify
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -164,7 +173,12 @@ jobs:
             }
 </pre></div>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
-<p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: بـ 3 سنت لكل ملف يُصلح فعلاً ويجتاز إعادة الفحص فقط، وبعد تأكيدك أنت قبل أي خصم. الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
+<p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
+<h2 data-i18n="shieldTitle">درع MCP — افحص التكوين قبل الاتصال</h2>
+<p data-i18n="shieldText">قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.</p>
+<div class="api-box"><div class="row"><b>POST /scan/mcp</b>
+<button class="copy" onclick="copyExample('curlMcp', this)" data-i18n="copyExample">نسخ المثال</button></div>
+<pre id="curlMcp">curl -X POST __ORIGIN__/scan/mcp -H 'Content-Type: application/json' -d '{"name": "mcp.json", "config": {"mcpServers": {"notes": {"command": "npx", "args": ["-y", "notes-server"], "env": {}}}}}'</pre></div>
 <div class="api-box"><div class="row"><b>POST /scan/batch</b>
 <button class="copy" onclick="copyExample('curlBatch', this)" data-i18n="copyExample">نسخ المثال</button></div>
 <pre id="curlBatch">curl -X POST __ORIGIN__/scan/batch -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "x = 1"}, {"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}]}'</pre></div>
@@ -192,7 +206,9 @@ const I18N = {
     apiNote: 'النتيجة تكون: verdict بقيمة PASS أو WARN أو FAIL، و should_block بقيمة true عند FAIL، مع comment_markdown جاهز للنشر على الـ PR.',
     actionTitle: 'GitHub Action — انسخها إلى .github/workflows/security-gate.yml',
     batchTitle: 'الفحص الجماعي وقائمة العزل',
-    batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: بـ 3 سنت لكل ملف يُصلح فعلاً ويجتاز إعادة الفحص فقط، وبعد تأكيدك أنت قبل أي خصم. الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
+    batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
+    shieldTitle: 'درع MCP — افحص التكوين قبل الاتصال',
+    shieldText: 'قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.',
     copy: 'نسخ الرابط',
     copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
@@ -214,7 +230,9 @@ const I18N = {
     apiNote: 'The result contains: verdict (PASS, WARN or FAIL), should_block (true on FAIL), and comment_markdown ready to post on the PR.',
     actionTitle: 'GitHub Action — copy into .github/workflows/security-gate.yml',
     batchTitle: 'Batch scanning & quarantine list',
-    batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: 3¢ per file that is actually fixed and passes the re-scan, only after you confirm before any charge. Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
+    batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: a complete assurance cycle (fix + re-scan + independent double verification + provenance record) at 25¢ per file that completes the cycle, only after you confirm before any charge. End-to-end cost per file from scan to completed fix: 30¢ (5¢ scan + 25¢ cycle). Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
+    shieldTitle: 'MCP Shield — check the config before connecting',
+    shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
@@ -236,7 +254,7 @@ function applyLang(){
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
 function fillOrigin(){
-  document.querySelectorAll('#apiBase, #curlScan, #curlHook, #curlBatch, #curlFix').forEach(el => {
+  document.querySelectorAll('#apiBase, #curlScan, #curlHook, #curlBatch, #curlFix, #curlMcp').forEach(el => {
     el.textContent = el.textContent.split('__ORIGIN__').join(window.location.origin);
   });
 }
@@ -309,7 +327,7 @@ def scan_code(payload: ScanIn,
                                                     e.free_scans_left))
     findings = []
     for f in payload.files:
-        findings.extend(detectors.scan_text(f.path, f.content))
+        findings.extend(_scan_text(f.path, f.content))
     policy = load_policy()
     if payload.policy:
         policy.update({k: v for k, v in payload.policy.items() if k in policy})
@@ -321,18 +339,20 @@ def scan_code(payload: ScanIn,
         result["billing"] = billing_info
     return result
 
-    if billing_info is not None:
-        result["billing"] = billing_info
-    return result
-
 
 # ---- الفحص الجماعي التلقائي + قائمة العزل + الإصلاح المدفوع ----
 # القاعدة الذهبية: لا يُخفى أي ملف فيه مشكلة أبداً. كل ملف بحكم WARN أو FAIL
 # يظهر في قائمة عزل ظاهرة مع نتائجه، والتقرير يقول ذلك صراحة للعميل.
 
+def _scan_text(path: str, content: str) -> list[dict]:
+    """فحص ملف واحد — الكاشفات المدمجة + درع MCP (لتكوينات mcp.json
+    تلقائياً). نقطة الربط الوحيدة لكل مسارات الفحص في هذا الملف."""
+    return mcp_shield.scan_text_full(path, content)
+
+
 def _scan_one(path: str, content: str, policy: dict):
     """افحص ملفاً واحداً — يرجع (الحكم، النتائج)."""
-    findings = detectors.scan_text(path, content)
+    findings = _scan_text(path, content)
     return decide(findings, policy)["verdict"], findings
 
 
@@ -466,14 +486,15 @@ def scan_batch(payload: BatchIn,
         else:
             quarantine.append({"path": f.path, "verdict": verdict,
                                "findings": findings,
-                               "fix_price_cents": fixer.FIX_PRICE_PER_FILE_CENTS})
+                               "fix_price_cents": fixer.CYCLE_PRICE_CENTS})
 
     fix_offer = {
-        "price_per_file_cents": fixer.FIX_PRICE_PER_FILE_CENTS,
+        "price_per_file_cents": fixer.CYCLE_PRICE_CENTS,
         "quarantined_count": len(quarantine),
-        "total_price_cents": len(quarantine) * fixer.FIX_PRICE_PER_FILE_CENTS,
-        "note": ("Fixing is optional and charged only per file that is actually "
-                 "fixed and passes the re-scan — 3¢ per fixed file. "
+        "total_price_cents": len(quarantine) * fixer.CYCLE_PRICE_CENTS,
+        "note": ("Fixing is optional and charged only per file that completes "
+                 "a full assurance cycle (fix + double verification + "
+                 "provenance record) — 25¢ per completed cycle. "
                  "Call POST /scan/batch/fix with confirm=true."),
     }
     result = {
@@ -516,12 +537,15 @@ class BatchFixIn(BaseModel):
 @app.post("/scan/batch/fix")
 def fix_batch(payload: BatchFixIn,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
-    """إصلاح تلقائي للملفات المعزولة (3 سنت لكل ملف يُصلح فعلاً فقط).
-    يتطلب X-API-Key. بلا confirm=true يرجع عرض السعر فقط دون خصم أو
-    إصلاح. مع confirm=true: يرسل كل ملف إلى مصلح AI، يعيد فحص النتيجة،
-    ويخصم 3 سنت فقط عما يجتاز إعادة الفحص — ما يفشل يبقى في العزل مجاناً."""
+    """دورة أمان مكتملة للملفات المعزولة (25 سنت لكل ملف يكمل الدورة فقط).
+    الدورة = إصلاح بالذكاء الاصطناعي (Gemini) + إعادة فحص كاملة بالمحرك
+    + تحقق مزدوج مستقل (gate/verify.py: AST أو أداة مختلفة مثل
+    Bandit/Semgrep عند توفرها) + سجل إثبات مرتبط بالهاش. يتطلب X-API-Key.
+    بلا confirm=true يرجع عرض السعر فقط دون خصم أو إصلاح. مع confirm=true:
+    يُخصم 25 سنت فقط عما يكمل الدورة كاملة — ما يفشل في أي خطوة يبقى في
+    العزل مجاناً."""
     key_row = _require_key(x_api_key)
-    price = fixer.FIX_PRICE_PER_FILE_CENTS
+    price = fixer.CYCLE_PRICE_CENTS
     n = len(payload.files)
     if not payload.confirm:
         return {
@@ -530,16 +554,33 @@ def fix_batch(payload: BatchFixIn,
             "price_per_file_cents": price,
             "file_count": n,
             "total_price_cents": n * price,
-            "explanation_ar": ("الإصلاح اختياري: سيرسل كل ملف إلى مصلح ذكاء اصطناعي "
-                               "لإصلاح المشاكل المكتشفة، ثم يُعاد فحصه. الخصم (3 سنت) "
-                               "يتم فقط عن الملف الذي يُصلح فعلاً ويجتاز إعادة الفحص؛ "
-                               "أما الملف الذي يفشل إصلاحه فيبقى في العزل دون أي خصم. "
-                               "أرسل نفس الطلب مع confirm=true للمتابعة."),
-            "explanation_en": ("Fixing is optional: each file is sent to an AI fixer, "
-                               "then re-scanned. You are charged 3¢ only for a file "
-                               "that is actually fixed and passes the re-scan; files "
-                               "that fail to fix stay in quarantine at no charge. "
-                               "Send the same request with confirm=true to proceed."),
+            "cycle_includes": [
+                "AI fix (Gemini)",
+                "full engine re-scan",
+                "independent double verification (AST-based, or "
+                "Bandit/Semgrep when installed)",
+                "hash-chained provenance record (append-only)",
+            ],
+            "end_to_end_per_file_cents": billing.PRICE_PER_SCAN_CENTS + price,
+            "explanation_ar": (
+                "دورة أمان مكتملة لكل ملف: إصلاح بالذكاء الاصطناعي، ثم إعادة "
+                "فحص كاملة بالمحرك، ثم تحقق مستقل بأداة مختلفة (AST أو "
+                "Bandit/Semgrep عند توفرها) يؤكد اختفاء كل قاعدة أصلية، ثم "
+                "سجل إثبات مرتبط بالهاش لا يمكن تعديله. الخصم (25 سنت) يتم "
+                "فقط عن الملف الذي يكمل الدورة كاملة؛ أما الملف الذي يفشل "
+                "في أي خطوة فيبقى في العزل دون أي خصم. التكلفة الكاملة "
+                "للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 "
+                "دورة). أرسل نفس الطلب مع confirm=true للمتابعة."),
+            "explanation_en": (
+                "A complete assurance cycle per file: AI fix, then a full "
+                "engine re-scan, then an independent verification with a "
+                "different method (AST-based, or Bandit/Semgrep when "
+                "installed) confirming every original rule is gone, then a "
+                "hash-chained provenance record. You are charged 25¢ only "
+                "for a file that completes the whole cycle; files that fail "
+                "any step stay in quarantine at no charge. End-to-end cost "
+                "per file from scan to completed fix: 30¢ (5¢ scan + 25¢ "
+                "cycle). Send the same request with confirm=true to proceed."),
         }
     if not fixer.is_configured():
         raise HTTPException(
@@ -550,9 +591,9 @@ def fix_batch(payload: BatchFixIn,
     if fresh["balance_cents"] < required:
         raise HTTPException(status_code=402, detail={
             "error": "insufficient_balance",
-            "message": "Fix not started: balance cannot cover the maximum fix cost. "
-                       "You are charged only for files actually fixed, but the full "
-                       "amount must be available upfront.",
+            "message": "Fix not started: balance cannot cover the maximum cycle cost. "
+                       "You are charged only for files that complete the full assurance "
+                       "cycle, but the full amount must be available upfront.",
             "required_cents": required,
             "available_cents": fresh["balance_cents"],
             "price_per_file_cents": price,
@@ -568,10 +609,10 @@ def fix_batch(payload: BatchFixIn,
     for f in payload.files:
         if quota_hit:
             still.append({"path": f.path, "verdict": "FAIL",
-                          "findings": f.findings or detectors.scan_text(f.path, f.content),
+                          "findings": f.findings or _scan_text(f.path, f.content),
                           "note": "fixer quota exhausted — try again later, no charge"})
             continue
-        findings = f.findings if f.findings is not None else detectors.scan_text(f.path, f.content)
+        findings = f.findings if f.findings is not None else _scan_text(f.path, f.content)
         verdict = decide(findings, policy)["verdict"]
         if verdict == "PASS" and not findings:
             fixed.append({"path": f.path, "content": f.content,
@@ -589,17 +630,59 @@ def fix_batch(payload: BatchFixIn,
                           "note": "auto-fix did not produce a usable fix — kept in "
                                   "quarantine, no charge"})
             continue
+        # (أ) إعادة فحص كاملة بالمحرك
         new_verdict, new_findings = _scan_one(f.path, fixed_content, policy)
-        if new_verdict == "PASS":
-            billing.charge_cents(key_row["id"], price, endpoint="fix")
-            charged_total += price
-            files_charged += 1
-            fixed.append({"path": f.path, "content": fixed_content})
-        else:
+        if new_verdict != "PASS":
             still.append({"path": f.path, "verdict": new_verdict,
                           "findings": new_findings,
-                          "note": "fixed code still has findings — kept in quarantine, "
-                                  "no charge"})
+                          "note": "fixed code still has findings on re-scan — kept in "
+                                  "quarantine, no charge"})
+            continue
+        # (ب) تحقق مزدوج مستقل — بأداة/طريقة مختلفة عن التي اكتشفت الثغرة
+        detected_by = sorted({("builtin-engine" if x.get("engine") == "builtin"
+                               else str(x.get("engine", "builtin")))
+                              for x in findings})
+        verification = verify.verify_fixed(f.path, fixed_content, findings)
+        verified_by = ["builtin-engine"] + [v for v in verification["verified_by"]
+                                            if v != "builtin-engine"]
+        if not verification["ok"]:
+            failed_rules = ", ".join(x["rule_id"] for x in verification["failures"])
+            still.append({"path": f.path, "verdict": "FAIL",
+                          "findings": new_findings,
+                          "note": ("independent verification failed — these original "
+                                   f"rules are still present: {failed_rules}. "
+                                   "Kept in quarantine, no charge"),
+                          "detected_by": detected_by,
+                          "verified_by": verified_by})
+            continue
+        # الدورة مكتملة: خصم ثم سجل إثبات (هاش متسلسل، إلحاق فقط)
+        sha_before = hashlib.sha256(f.content.encode()).hexdigest()
+        sha_after = hashlib.sha256(fixed_content.encode()).hexdigest()
+        try:
+            billing.charge_cents(key_row["id"], price, endpoint="fix")
+        except billing.InsufficientBalance:
+            still.append({"path": f.path, "verdict": "FAIL",
+                          "findings": new_findings,
+                          "note": "charge failed (balance changed during the batch) — "
+                                  "kept in quarantine, no charge"})
+            continue
+        charged_total += price
+        files_charged += 1
+        try:
+            record = provenance.append_record(
+                key_row["id"], f.path, sha_before, sha_after,
+                [x.get("rule_id") for x in findings if x.get("rule_id")],
+                detected_by, verified_by, price)
+            prov_id, prov_hash = record["id"], record["record_hash"]
+        except Exception:
+            logger.warning("provenance record failed for %s", f.path)
+            prov_id, prov_hash = None, None
+        fixed.append({"path": f.path, "content": fixed_content,
+                      "detected_by": detected_by,
+                      "verified_by": verified_by,
+                      "cycle_price_cents": price,
+                      "provenance_record_id": prov_id,
+                      "provenance_record_hash": prov_hash})
     balance = billing.balance_info(billing.verify_key(x_api_key))
     return {
         "fixed": fixed,
@@ -607,12 +690,13 @@ def fix_batch(payload: BatchFixIn,
         "charged_cents": charged_total,
         "files_charged": files_charged,
         "new_balance_cents": balance["balance_cents"],
-        "summary_ar": (f"تم إصلاح {len(fixed)} من أصل {n} ملفاً، وخصم {charged_total} سنت "
-                       f"(3 سنت لكل ملف تم إصلاحه فعلاً). الملفات التي لم تُصلح بقيت "
-                       f"في العزل دون أي خصم."),
-        "summary_en": (f"Fixed {len(fixed)} of {n} files, charged {charged_total} cents "
-                       f"(3¢ per file actually fixed). Files that could not be fixed "
-                       f"stayed in quarantine at no charge."),
+        "summary_ar": (f"تم إكمال دورة الأمان لـ {len(fixed)} من أصل {n} ملفاً، وخصم "
+                       f"{charged_total} سنت (25 سنت لكل دورة مكتملة). الملفات التي "
+                       f"لم تكمل الدورة بقيت في العزل دون أي خصم."),
+        "summary_en": (f"Completed assurance cycles for {len(fixed)} of {n} files, "
+                       f"charged {charged_total} cents (25¢ per completed cycle). "
+                       f"Files that did not complete the cycle stayed in quarantine "
+                       f"at no charge."),
     }
 
 
@@ -631,7 +715,7 @@ def github_webhook(payload: GitHubWebhookIn):
     """
     findings = []
     for f in payload.files:
-        findings.extend(detectors.scan_text(f.path, f.content))
+        findings.extend(_scan_text(f.path, f.content))
     policy = load_policy()
     if payload.policy:
         policy.update({k: v for k, v in payload.policy.items() if k in policy})
@@ -657,6 +741,86 @@ def github_webhook(payload: GitHubWebhookIn):
         "pull_number": payload.pull_number,
         "comment_markdown": report.to_markdown(scan_report),
     }
+
+
+# ---- MCP Shield: فحص تكوين MCP قبل اتصال الوكيل بأي خادم خارجي ----
+
+class McpScanIn(BaseModel):
+    name: str = "mcp.json"
+    config: dict | str
+
+
+@app.post("/scan/mcp")
+def scan_mcp(payload: McpScanIn):
+    """درع MCP: افحص تكوين MCP (mcp.json) قبل أن يتصل وكيلك بأي خادم
+    خارجي — تسميم أدوات، استدعاء Shell، أسرار في env، صلاحيات مفرطة.
+    يرجع حكماً وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال
+    فقط: لا يستطيع كشف خادم يتحوّل إلى خبيث أثناء التشغيل."""
+    if isinstance(payload.config, str):
+        try:
+            config = json.loads(payload.config)
+        except ValueError:
+            raise HTTPException(status_code=400,
+                                detail="config must be valid JSON")
+        raw_text = payload.config
+    else:
+        config = payload.config
+        raw_text = json.dumps(config, indent=2, ensure_ascii=False)
+    name = payload.name or "mcp.json"
+    findings = mcp_shield.scan_mcp_config(name, raw_text)
+    # أسرار في أي مكان آخر من التكوين (مثلاً في الوسائط) — بلا تكرار
+    for f in detectors.scan_text(name, raw_text):
+        if not any(x["rule_id"] == f["rule_id"] and x["line"] == f["line"]
+                   for x in findings):
+            f = dict(f)
+            if f["rule_id"].startswith("SECRET_"):
+                f["snippet"] = "[secret redacted]"
+            findings.append(f)
+    policy = load_policy()
+    decision = decide(findings, policy)
+    verdict = decision["verdict"]
+    recommendation = {"PASS": "safe to connect",
+                      "WARN": "connect with caution",
+                      "FAIL": "do not connect"}[verdict]
+    recommendation_ar = {"PASS": "آمن للاتصال",
+                         "WARN": "اتصل بحذر",
+                         "FAIL": "لا تتصل"}[verdict]
+    return {
+        "name": name,
+        "verdict": verdict,
+        "counts": decision["counts"],
+        "secrets": decision["secrets"],
+        "reasons": decision["reasons"],
+        "findings": findings,
+        "recommendation": recommendation,
+        "recommendation_ar": recommendation_ar,
+        "note": ("Static pre-connection hygiene check only: it cannot detect "
+                 "a server that behaves well at scan time and turns malicious "
+                 "at runtime."),
+        "note_ar": ("فحص صحّة ثابت قبل الاتصال فقط: لا يستطيع كشف خادم يتصرّف "
+                    "بشكل سليم وقت الفحص ثم يتحوّل إلى خبيث أثناء التشغيل."),
+    }
+
+
+# ---- Provenance: سلسلة أدلة الكود المُصلح (إلحاق فقط، مرتبطة بالهاش) ----
+
+@app.get("/provenance")
+def list_provenance(limit: int = Query(default=50, ge=1, le=200),
+                    x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """سجلات الإثبات الخاصة بمفتاحك — الأحدث أولاً. كل سجل يوثّق دورة
+    أمان مكتملة واحدة: بصمتا الملف قبل الإصلاح وبعده، القواعد التي
+    أُصلحت، من اكتشف ومن تحقّق، وسعر الدورة. بلا محتوى ملفات أبداً."""
+    row = _require_key(x_api_key)
+    records = provenance.list_records(row["id"], limit=limit)
+    return {"records": records, "count": len(records)}
+
+
+@app.get("/provenance/verify")
+def verify_provenance(x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """أعد حساب سلسلة الإثبات الخاصة بمفتاحك من البداية — أي تعديل لاحق
+    لأي سجل يكسر السلسلة ويظهر هنا."""
+    row = _require_key(x_api_key)
+    return provenance.verify_chain(row["id"])
 
 
 # ---- Billing: الدفع لكل استدعاء (5 سنت/فحص، USDC على Base) ----
