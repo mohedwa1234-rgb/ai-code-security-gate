@@ -138,7 +138,7 @@ curl -X POST localhost:8000/billing/topup -H 'Content-Type: application/json' \
 
 متغيرات البيئة: `RECEIVING_WALLET` (عنوان استلام USDC على Base — إلزامي لاستقبال الدفع)، `ADMIN_TOKEN` (لإنشاء المفاتيح عبر الـ API)، `PRICE_PER_SCAN_CENTS` (افتراضي 5)، `FREE_SCANS_PER_KEY` (افتراضي 20)، `MIN_TOPUP_CENTS` (افتراضي 100)، `BILLING_DB` (مسار قاعدة SQLite).
 
-ملاحظة: الفوترة على SQLite محلي (`billing.db`) — على استضافة مجانية بلا قرص دائم (مثل Render Free) تُفقد المفاتيح والأرصدة عند إعادة النشر؛ للتشغيل الجاد تُنقل إلى Postgres.
+التخزين: عندما يتوفر `DATABASE_URL` تستخدم الفوترة Postgres (Neon — مجاني ودائم)، وإلا SQLite محلي (`billing.db`) للتطوير. على Render تُضبط `DATABASE_URL` من لوحة التحكم (Environment) بقيمة رابط اتصال Neon — وبهذا تبقى المفاتيح والأرصدة محفوظة عند إعادة النشر.
 
 ## التكامل مع GitHub — سطران للعميل
 

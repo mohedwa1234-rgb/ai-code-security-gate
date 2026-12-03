@@ -53,9 +53,7 @@ def test_free_scans_then_charge_then_insufficient():
     assert exc.value.balance_cents == 0
     assert exc.value.free_scans_left == 0
     # credit $1 -> 20 paid scans at 5c
-    with billing._connect() as conn:
-        conn.execute("UPDATE api_keys SET balance_cents = 100 WHERE id = ?",
-                     (key_id,))
+    billing.credit(key_id, 100)
     info = billing.charge(key_id, endpoint="scan")
     assert info["charged_cents"] == billing.PRICE_PER_SCAN_CENTS == 5
     assert info["balance_cents"] == 95
@@ -107,6 +105,40 @@ def test_topup_without_wallet_configured(monkeypatch):
     result = billing.apply_topup(key_id, "0x" + "34" * 32)
     assert result["ok"] is False
     assert "not configured" in result["error"]
+
+
+# ---- Postgres compatibility (Neon) ----
+
+def test_execute_translates_placeholders_for_postgres(monkeypatch):
+    """SQL مكتوب بـ `?` يُترجم إلى `%s` عندما يكون DATABASE_URL مضبوطاً."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@host/db")
+    seen = {}
+
+    class FakeConn:
+        def execute(self, sql, params=()):
+            seen["sql"] = sql
+            seen["params"] = params
+
+    billing._execute(FakeConn(), "SELECT * FROM api_keys WHERE key_hash = ?", ("x",))
+    assert seen["sql"] == "SELECT * FROM api_keys WHERE key_hash = %s"
+    assert seen["params"] == ("x",)
+
+
+def test_execute_keeps_placeholders_for_sqlite(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    seen = {}
+
+    class FakeConn:
+        def execute(self, sql, params=()):
+            seen["sql"] = sql
+
+    billing._execute(FakeConn(), "SELECT * FROM api_keys WHERE key_hash = ?", ("x",))
+    assert seen["sql"] == "SELECT * FROM api_keys WHERE key_hash = ?"
+
+
+def test_pg_ddl_uses_serial():
+    assert "SERIAL PRIMARY KEY" in billing._PG_DDL
+    assert "INTEGER PRIMARY KEY" in billing._SQLITE_DDL
 
 
 # ---- REST API ----

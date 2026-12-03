@@ -1,6 +1,10 @@
 """Billing — الدفع لكل استدعاء بالـ USDC (شبكة Base).
 السعر: 5 سنت للفحص الواحد، وأول 20 فحصاً مجاناً لكل مفتاح.
 
+التخزين: Postgres عندما يتوفر DATABASE_URL (مثل Neon — مجاني ودائم)،
+وإلا SQLite محلي (billing.db) للتطوير والاختبار. كل SQL مكتوب بصيغة
+واحدة (`?` للمعاملات) ويُترجم إلى `%s` لـ Postgres في `_execute`.
+
 التدفق:
   1. المالك ينشئ مفتاح API للعميل (CLI أو POST /billing/key بمفتاح الأدمن).
   2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (RECEIVING_WALLET).
@@ -9,9 +13,7 @@
   4. كل فحص (REST أو MCP) يخصم 5 سنت من الرصيد بعد استنفاد المجاني؛
      عند نفاد الرصيد يرجع 402 مع تعليمات الدفع.
 
-ملاحظة: قاعدة SQLite محلية (billing.db). على استضافة مجانية بلا قرص
-دائم (مثل Render Free) تُفقد المفاتيح والأرصدة عند إعادة النشر — للتشغيل
-الجاد تُنقل إلى Postgres. المفاتيح تُخزَّن مجزّأة (SHA-256) فقط.
+المفاتيح تُخزَّن مجزّأة (SHA-256) فقط.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ import secrets
 import sqlite3
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 PRICE_PER_SCAN_CENTS = int(os.environ.get("PRICE_PER_SCAN_CENTS", "5"))
@@ -46,38 +49,70 @@ class InvalidKey(Exception):
     pass
 
 
+def _backend() -> str:
+    """'pg' عندما يتوفر DATABASE_URL (Neon)، وإلا 'sqlite' محلي."""
+    return "pg" if os.environ.get("DATABASE_URL") else "sqlite"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 def _db_path() -> Path:
     return Path(os.environ.get(
         "BILLING_DB", Path(__file__).resolve().parent.parent / "billing.db"))
 
 
-def _connect() -> sqlite3.Connection:
+_SQLITE_DDL = """
+CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY,
+    key_hash TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    balance_cents INTEGER NOT NULL DEFAULT 0,
+    free_scans_used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS usage_log (
+    id INTEGER PRIMARY KEY,
+    key_id INTEGER NOT NULL,
+    endpoint TEXT NOT NULL,
+    charged_cents INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS topups (
+    tx_hash TEXT PRIMARY KEY,
+    key_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+# Postgres: نفس الجداول، مع SERIAL للمفاتيح الرقمية.
+_PG_DDL = _SQLITE_DDL.replace("id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY")
+
+
+def _connect():
+    if _backend() == "pg":
+        import psycopg
+        from psycopg.rows import dict_row
+        conn = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+        statements = [s.strip() for s in _PG_DDL.split(";") if s.strip()]
+        with conn.cursor() as cur:
+            for stmt in statements:
+                cur.execute(stmt)
+        conn.commit()
+        return conn
     conn = sqlite3.connect(_db_path())
     conn.row_factory = sqlite3.Row
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS api_keys (
-            id INTEGER PRIMARY KEY,
-            key_hash TEXT UNIQUE NOT NULL,
-            name TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            balance_cents INTEGER NOT NULL DEFAULT 0,
-            free_scans_used INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS usage_log (
-            id INTEGER PRIMARY KEY,
-            key_id INTEGER NOT NULL,
-            endpoint TEXT NOT NULL,
-            charged_cents INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS topups (
-            tx_hash TEXT PRIMARY KEY,
-            key_id INTEGER NOT NULL,
-            amount_cents INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-    """)
+    conn.executescript(_SQLITE_DDL)
     return conn
+
+
+def _execute(conn, sql, params=()):
+    """نفّذ SQL على أي قاعدة — يترجم `?` إلى `%s` لـ Postgres."""
+    if _backend() == "pg":
+        sql = sql.replace("?", "%s")
+    return conn.execute(sql, params)
 
 
 def _hash_key(key: str) -> str:
@@ -89,10 +124,20 @@ def create_key(name: str) -> tuple[str, int]:
     يظهر مرة واحدة فقط هنا؛ في القاعدة يُحفظ مجزّأً."""
     key = "sk-gate-" + secrets.token_urlsafe(24)
     with _connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO api_keys (key_hash, name) VALUES (?, ?)",
-            (_hash_key(key), name))
-        return key, cur.lastrowid
+        if _backend() == "pg":
+            cur = _execute(
+                conn,
+                "INSERT INTO api_keys (key_hash, name, created_at) "
+                "VALUES (?, ?, ?) RETURNING id",
+                (_hash_key(key), name, _now()))
+            key_id = cur.fetchone()["id"]
+        else:
+            cur = _execute(
+                conn,
+                "INSERT INTO api_keys (key_hash, name, created_at) VALUES (?, ?, ?)",
+                (_hash_key(key), name, _now()))
+            key_id = cur.lastrowid
+        return key, key_id
 
 
 def verify_key(key: str) -> dict | None:
@@ -100,15 +145,15 @@ def verify_key(key: str) -> dict | None:
     if not key:
         return None
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM api_keys WHERE key_hash = ?",
-            (_hash_key(key.strip()),)).fetchone()
+        row = _execute(conn, "SELECT * FROM api_keys WHERE key_hash = ?",
+                       (_hash_key(key.strip()),)).fetchone()
         return dict(row) if row else None
 
 
 def list_keys() -> list[dict]:
     with _connect() as conn:
-        rows = conn.execute(
+        rows = _execute(
+            conn,
             "SELECT id, name, created_at, balance_cents, free_scans_used "
             "FROM api_keys ORDER BY id").fetchall()
         return [dict(r) for r in rows]
@@ -123,31 +168,43 @@ def balance_info(key_row: dict) -> dict:
     }
 
 
+def credit(key_id: int, cents: int) -> dict:
+    """أضف رصيداً لمفتاح — يرجع معلومات الرصيد الجديدة."""
+    with _connect() as conn:
+        _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents + ? "
+                       "WHERE id = ?", (cents, key_id))
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
+        if row is None:
+            raise InvalidKey()
+        return balance_info(dict(row))
+
+
 def charge(key_id: int, endpoint: str = "scan") -> dict:
     """اخصم فحصاً واحداً: مجاني أولاً، ثم من الرصيد. يرفع
     InsufficientBalance عند نفاد المجاني والرصيد."""
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
         if row is None:
             raise InvalidKey()
         row = dict(row)
         if row["free_scans_used"] < FREE_SCANS_PER_KEY:
-            conn.execute("UPDATE api_keys SET free_scans_used = free_scans_used + 1 "
-                         "WHERE id = ?", (key_id,))
+            _execute(conn, "UPDATE api_keys SET free_scans_used = free_scans_used + 1 "
+                           "WHERE id = ?", (key_id,))
             charged = 0
         elif row["balance_cents"] >= PRICE_PER_SCAN_CENTS:
-            conn.execute("UPDATE api_keys SET balance_cents = balance_cents - ? "
-                         "WHERE id = ?", (PRICE_PER_SCAN_CENTS, key_id))
+            _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents - ? "
+                           "WHERE id = ?", (PRICE_PER_SCAN_CENTS, key_id))
             charged = PRICE_PER_SCAN_CENTS
         else:
             raise InsufficientBalance(
                 row["balance_cents"],
                 max(0, FREE_SCANS_PER_KEY - row["free_scans_used"]))
-        conn.execute("INSERT INTO usage_log (key_id, endpoint, charged_cents) "
-                     "VALUES (?, ?, ?)", (key_id, endpoint, charged))
-        new_row = conn.execute(
-            "SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        _execute(conn, "INSERT INTO usage_log (key_id, endpoint, charged_cents, created_at) "
+                       "VALUES (?, ?, ?, ?)", (key_id, endpoint, charged, _now()))
+        new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                           (key_id,)).fetchone()
         info = balance_info(dict(new_row))
         info["charged_cents"] = charged
         return info
@@ -231,8 +288,8 @@ def apply_topup(key_id: int, tx_hash: str) -> dict:
     """تحقق من التحويل وأضف الرصيد — يرفض التكرار والمبالغ دون الحد الأدنى."""
     tx_hash = (tx_hash or "").strip().lower()
     with _connect() as conn:
-        used = conn.execute(
-            "SELECT 1 FROM topups WHERE tx_hash = ?", (tx_hash,)).fetchone()
+        used = _execute(conn, "SELECT 1 FROM topups WHERE tx_hash = ?",
+                        (tx_hash,)).fetchone()
         if used:
             return {"ok": False, "error": "this transaction was already credited"}
     result = verify_usdc_topup(tx_hash)
@@ -244,16 +301,16 @@ def apply_topup(key_id: int, tx_hash: str) -> dict:
                 "error": f"top-up below minimum ({MIN_TOPUP_CENTS} cents = "
                          f"${MIN_TOPUP_CENTS / 100:.2f})"}
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
         if row is None:
             raise InvalidKey()
-        conn.execute("UPDATE api_keys SET balance_cents = balance_cents + ? "
-                     "WHERE id = ?", (amount, key_id))
-        conn.execute("INSERT INTO topups (tx_hash, key_id, amount_cents) "
-                     "VALUES (?, ?, ?)", (tx_hash, key_id, amount))
-        new_row = conn.execute(
-            "SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        _execute(conn, "INSERT INTO topups (tx_hash, key_id, amount_cents, created_at) "
+                       "VALUES (?, ?, ?, ?)", (tx_hash, key_id, amount, _now()))
+        _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents + ? "
+                       "WHERE id = ?", (amount, key_id))
+        new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                           (key_id,)).fetchone()
     info = balance_info(dict(new_row))
     info["ok"] = True
     info["credited_cents"] = amount
