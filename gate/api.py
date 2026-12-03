@@ -1,5 +1,5 @@
 """FastAPI service — نقطة اعتراض للوكلاء والـ PR.
-GET  /        -> صفحة فحص تفاعلية (للعرض على Render)
+GET  /        -> صفحة فحص تفاعلية ثنائية اللغة (عربي / English) مع زر تبديل لغة
 GET  /health
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
 تشغيل: uvicorn gate.api:app --port 8000
@@ -20,32 +20,71 @@ LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8
 <style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;line-height:1.7}
 h1{font-size:28px}textarea{width:100%;height:180px;direction:ltr;text-align:left;font-family:monospace}
 button{background:#111;color:#fff;border:0;padding:12px 22px;font-size:16px;cursor:pointer;border-radius:8px}
+button.lang{background:#fff;color:#111;border:1px solid #111;padding:6px 14px;font-size:14px}
+.top{display:flex;justify-content:space-between;align-items:center}
 pre{background:#f4f4f4;padding:14px;white-space:pre-wrap;border-radius:8px;direction:ltr;text-align:left}
 .badge{font-size:20px;font-weight:bold}</style></head><body>
-<h1>🛡️ AI Code Security Gate</h1>
-<p>بوابة أمان الكود المولّد بالذكاء الاصطناعي — الصق كوداً، واحصل على حكم فوري:
+<div class="top"><h1>🛡️ AI Code Security Gate</h1>
+<button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
+<p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — الصق كوداً، واحصل على حكم فوري:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
-<p>السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
+<p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
 <textarea id="code" placeholder="API_KEY = &quot;sk-live-1234567890abcdef&quot;&#10;import os&#10;os.system(user_input)">import os
 API_KEY = os.environ.get("API_KEY")
 def greet(name):
     return f"أهلاً {name}"</textarea><br><br>
-<button onclick="scan()">افحص الكود الآن</button>
+<button id="scanBtn" onclick="scan()" data-i18n="scan">افحص الكود الآن</button>
 <p id="verdict" class="badge"></p>
-<pre id="out">النتيجة ستظهر هنا…</pre>
+<pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
 <script>
+const I18N = {
+  ar: {
+    subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — الصق كوداً، واحصل على حكم فوري: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
+    policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
+    scan: 'افحص الكود الآن',
+    resultHere: 'النتيجة ستظهر هنا…',
+    secrets: 'أسرار',
+    apiWith: 'بـ',
+    title: 'AI Code Security Gate — بوابة أمان الكود'
+  },
+  en: {
+    subtitle: 'AI-generated code security gate — paste code and get an instant verdict: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
+    policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
+    scan: 'Scan code now',
+    resultHere: 'The result will appear here…',
+    secrets: 'Secrets',
+    apiWith: 'with',
+    title: 'AI Code Security Gate'
+  }
+};
+let lang = localStorage.getItem('gate-lang') || 'ar';
+function applyLang(){
+  const t = I18N[lang];
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.title = t.title;
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.getAttribute('data-i18n');
+    if (t[k] !== undefined) el.innerHTML = t[k];
+  });
+  document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
+  document.getElementById('apiWith').textContent = t.apiWith;
+  localStorage.setItem('gate-lang', lang);
+}
+function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
 async function scan(){
   const code = document.getElementById('code').value;
   const r = await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},
     body: JSON.stringify({files:[{path:'app.py',content:code}]})});
   const d = await r.json();
   const emoji = d.verdict==='PASS'?'✅':d.verdict==='FAIL'?'🚫':'⚠️';
-  document.getElementById('verdict').textContent = emoji+' '+d.verdict+' — Critical: '+d.counts.critical+' | High: '+d.counts.high+' | أسرار: '+d.secrets;
+  document.getElementById('verdict').textContent = emoji+' '+d.verdict+' — Critical: '+d.counts.critical+' | High: '+d.counts.high+' | '+I18N[lang].secrets+': '+d.secrets;
   document.getElementById('out').textContent = JSON.stringify(d,null,2);
 }
+applyLang();
 </script>
 <p><a href="/health">health</a> ·
-API: <code>POST /scan</code> بـ <code>{files: [{path, content}]}</code></p>
+API: <code>POST /scan</code> <span id="apiWith">بـ</span> <code>{files: [{path, content}]}</code></p>
 </body></html>"""
 
 class FileIn(BaseModel):
