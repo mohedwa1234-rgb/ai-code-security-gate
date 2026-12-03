@@ -12,10 +12,12 @@ Gate Score (0–100) لمفتاح واحد خلال نافذة (افتراضي 3
 """
 from __future__ import annotations
 
+import hmac
 import html
+import os
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Form, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from gate import billing, telemetry
@@ -183,6 +185,21 @@ th { color: #94a3b8; font-weight: 600; }
 .legend span { margin-inline-end: 14px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
   vertical-align: middle; margin-inline-end: 4px; }
+input[type=text], input[type=password] { width: 100%; padding: 11px 12px;
+  border-radius: 8px; border: 1px solid #334155; background: #0f172a;
+  color: #e2e8f0; font-size: 15px; direction: ltr; text-align: left; }
+label { display: block; font-size: 14px; margin-bottom: 6px; color: #cbd5e1; }
+.field { margin-bottom: 14px; }
+.err { background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c;
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+.warn { background: #78350f; color: #fde68a; border: 1px solid #b45309;
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+button.primary { background: #2563eb; color: #fff; border: 0; padding: 11px 20px;
+  font-size: 15px; cursor: pointer; border-radius: 8px; }
+a { color: #93c5fd; }
+.keybox { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px;
+  background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+  padding: 12px; word-break: break-all; direction: ltr; text-align: left; }
 """
 
 
@@ -362,6 +379,118 @@ def executive_report(api_key_id: int, days: int = 7) -> str:
 """
 
 
+# ---------- login / admin key management ----------
+
+
+def _admin_token() -> str:
+    """رمز الإدارة من البيئة — يُقرأ عند كل طلب (لا يُخزَّن عند الاستيراد
+    حتى تعمل الاختبارات التي تضبطه بـ monkeypatch)."""
+    return os.environ.get("ADMIN_TOKEN", "").strip()
+
+
+def _is_admin(value: str | None) -> bool:
+    """هل القيمة المعطاة هي رمز الإدارة؟ مقارنة ثابتة الزمن، ولا تطابق
+    أبداً عندما يكون الرمز غير مضبوط (فارغ)."""
+    token = _admin_token()
+    if not token or not value:
+        return False
+    return hmac.compare_digest(value.strip(), token)
+
+
+def render_login_page(invalid: bool = False) -> str:
+    """صفحة دخول ودودة (200) بدل JSON 401 — حتى لا تظهر شاشة سوداء
+    في المتصفح. بمفتاح API أو برمز الإدارة."""
+    err = ('<div class="err">المفتاح غير صالح — تأكد منه وحاول مجدداً.</div>'
+           if invalid else "")
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>مركز القيادة — تسجيل الدخول</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<h1>مركز القيادة — Command Center</h1>
+<p class="sub">أدخل مفتاح API الخاص بك لفتح لوحة التحكم.</p>
+{err}
+<div class="panel">
+<form onsubmit="location.href='/dashboard?key='+encodeURIComponent(document.getElementById('apiKey').value.trim()); return false;">
+<div class="field"><label for="apiKey">مفتاح API</label>
+<input type="text" id="apiKey" placeholder="sk-gate-..." autocomplete="off"></div>
+<button class="primary" type="submit">فتح اللوحة</button>
+</form>
+</div>
+<div class="panel">
+<form onsubmit="location.href='/dashboard?key='+encodeURIComponent(document.getElementById('adminToken').value.trim()); return false;">
+<div class="field"><label for="adminToken">رمز الإدارة (ADMIN_TOKEN)</label>
+<input type="password" id="adminToken" placeholder="••••••••" autocomplete="off"></div>
+<p class="muted">أو الصق رمز الإدارة (ADMIN_TOKEN) لعرض مفاتيحك وإنشاء مفتاح جديد.</p>
+<button class="primary" type="submit">إدارة المفاتيح</button>
+</form>
+</div>
+<p class="muted"><a href="/">العودة إلى الصفحة الرئيسية</a></p>
+</div></body></html>"""
+
+
+def render_admin_page(admin_token: str) -> str:
+    """صفحة إدارة المفاتيح للمالك: قائمة المفاتيح (بلا قيم — الخادم
+    يحفظها مجزّأة فقط) + نموذج إنشاء مفتاح جديد."""
+    keys = billing.list_keys()
+    esc = html.escape
+    if keys:
+        rows = "".join(
+            f'<tr><td class="mono">{esc(str(k["id"]))}</td>'
+            f'<td>{esc(str(k["name"]))}</td>'
+            f'<td>{esc(str(k["balance_cents"]))} سنت</td>'
+            f'<td>{esc(str(k["free_scans_used"]))} / 20</td>'
+            f'<td class="muted">{esc(str(k["created_at"])[:16])}</td></tr>'
+            for k in keys)
+        table = ("<table><tr><th>المعرّف</th><th>الاسم</th><th>الرصيد</th>"
+                 "<th>فحوصات مجانية مستخدمة</th><th>أُنشئ في</th></tr>"
+                 + rows + "</table>")
+    else:
+        table = '<p class="muted">لا توجد مفاتيح بعد — أنشئ أول مفتاح أدناه.</p>'
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>إدارة المفاتيح — مركز القيادة</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<h1>إدارة مفاتيح API</h1>
+<p class="sub">قائمة مفاتيحك الحالية — القيم لا تُعرض هنا أبداً.</p>
+<div class="panel"><h2>المفاتيح الحالية ({len(keys)})</h2>
+{table}
+<p class="muted">المفاتيح القديمة لا يمكن عرض قيمتها — أنشئ مفتاحاً جديداً إذا فقدتها.</p></div>
+<div class="panel"><h2>إنشاء مفتاح جديد</h2>
+<form method="post" action="/dashboard/keys">
+<input type="hidden" name="admin_token" value="{esc(admin_token)}">
+<div class="field"><label for="keyName">اسم المفتاح</label>
+<input type="text" id="keyName" name="name" placeholder="مثال: client-1" required></div>
+<button class="primary" type="submit">إنشاء المفتاح</button>
+</form></div>
+<p class="muted"><a href="/">العودة إلى الصفحة الرئيسية</a></p>
+</div></body></html>"""
+
+
+def render_key_created_page(key_value: str, name: str,
+                            admin_token: str) -> str:
+    """صفحة نتيجة الإنشاء: المفتاح الكامل يظهر مرة واحدة فقط في كتلة
+    العرض، مع رابط مباشر للوحة (يحمل القيمة في الرابط) وتحذير واضح
+    بالحفظ الآن لأنه لن يظهر مجدداً."""
+    esc = html.escape
+    dash_url = f"/dashboard?key={esc(key_value)}"
+    admin_url = f"/dashboard?key={esc(admin_token)}"
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>تم إنشاء المفتاح — مركز القيادة</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<h1>تم إنشاء المفتاح ✓</h1>
+<p class="sub">المفتاح «{esc(name)}» جاهز — يظهر هنا مرة واحدة فقط.</p>
+<div class="warn">احفظ هذا المفتاح الآن — لن يظهر مجدداً. الخادم يحفظه مجزّأً
+ولا يمكن استرجاع قيمته لاحقاً.</div>
+<div class="keybox"><code>{esc(key_value)}</code></div>
+<p><a href="{dash_url}">فتح لوحة التحكم بهذا المفتاح ←</a></p>
+<p class="muted"><a href="{admin_url}">عودة إلى إدارة المفاتيح</a></p>
+</div></body></html>"""
+
+
 # ---------- router ----------
 
 
@@ -375,13 +504,29 @@ def _resolve_key(key: str | None = None,
 
 @router.get("/dashboard", response_class=HTMLResponse)
 def dashboard_page(key: str | None = Query(default=None)):
-    """صفحة لوحة التحكم — ?key=sk-gate-... (401 عند غياب مفتاح صالح)."""
+    """صفحة لوحة التحكم — ?key=sk-gate-... (أو رمز الإدارة لصفحة إدارة
+    المفاتيح). بلا مفتاح أو بمفتاح غير صالح: صفحة دخول ودودة (200)
+    بدل JSON 401، حتى لا تظهر شاشة سوداء في المتصفح."""
+    if key and _is_admin(key):
+        return HTMLResponse(render_admin_page(key.strip()))
     row = _resolve_key(key=key)
     if row is None:
-        raise HTTPException(
-            status_code=401,
-            detail="missing or invalid API key (?key=sk-gate-...)")
+        return HTMLResponse(
+            render_login_page(invalid=bool(key and key.strip())))
     return HTMLResponse(render_dashboard(row["id"]))
+
+
+@router.post("/dashboard/keys", response_class=HTMLResponse)
+def dashboard_create_key(admin_token: str = Form(...),
+                         name: str = Form(...)):
+    """إنشاء مفتاح API جديد من صفحة إدارة المفاتيح (form-encoded).
+    المفتاح الكامل يظهر في صفحة النتيجة مرة واحدة فقط."""
+    if not _is_admin(admin_token):
+        raise HTTPException(status_code=401, detail="invalid admin token")
+    clean_name = (name or "").strip() or "client"
+    key, _key_id = billing.create_key(clean_name)
+    return HTMLResponse(render_key_created_page(
+        key, clean_name, admin_token.strip()))
 
 
 @router.get("/dashboard/stats")

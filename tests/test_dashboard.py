@@ -1,5 +1,6 @@
 """Tests for the Command Center (gate/telemetry.py + gate/dashboard.py)."""
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -211,15 +212,81 @@ def _router_client():
     return TestClient(app)
 
 
-def test_router_dashboard_requires_valid_key():
+def test_router_dashboard_login_page():
     c = _router_client()
-    assert c.get("/dashboard").status_code == 401
-    assert c.get("/dashboard?key=sk-gate-nope").status_code == 401
+    # no key -> 200 friendly login page, not a JSON 401 / black screen
+    r = c.get("/dashboard")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "<form" in r.text
+    assert "مفتاح API" in r.text
+    assert "ADMIN_TOKEN" in r.text
+    assert "أو الصق رمز الإدارة" in r.text
+    assert "المفتاح غير صالح" not in r.text
+    # invalid key -> 200 login page WITH the invalid-key note
+    r = c.get("/dashboard?key=sk-gate-nope")
+    assert r.status_code == 200
+    assert "المفتاح غير صالح — تأكد منه وحاول مجدداً" in r.text
+    assert "<form" in r.text
+    # valid key -> the real dashboard
     key, key_id = billing.create_key("client")
     r = c.get(f"/dashboard?key={key}")
     assert r.status_code == 200
-    assert "text/html" in r.headers["content-type"]
     assert "Gate Score" in r.text
+
+
+def test_router_dashboard_admin_page(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin-123")
+    c = _router_client()
+    key, _ = billing.create_key("client-one")
+    r = c.get("/dashboard?key=test-admin-123")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "إدارة مفاتيح" in r.text
+    assert "client-one" in r.text
+    assert "المفاتيح القديمة لا يمكن عرض قيمتها" in r.text
+    assert "إنشاء مفتاح جديد" in r.text
+    # existing key value is never shown on the admin page
+    assert key not in r.text
+    # admin page is not the dashboard
+    assert "Gate Score" not in r.text
+
+
+def test_router_create_key_with_admin_token(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin-123")
+    c = _router_client()
+    r = c.post("/dashboard/keys",
+               data={"admin_token": "test-admin-123", "name": "new-client"})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    # the full new key is shown once in the visible code block...
+    assert r.text.count("<code>sk-gate-") == 1
+    # ...and the direct dashboard link carries it
+    assert "/dashboard?key=sk-gate-" in r.text
+    assert "لن يظهر مجدداً" in r.text
+    # the created key actually opens the dashboard
+    m = re.search(r"<code>(sk-gate-[^<]+)</code>", r.text)
+    assert m is not None
+    new_key = m.group(1)
+    r2 = c.get(f"/dashboard?key={new_key}")
+    assert r2.status_code == 200
+    assert "Gate Score" in r2.text
+
+
+def test_router_create_key_wrong_admin_token(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin-123")
+    c = _router_client()
+    r = c.post("/dashboard/keys",
+               data={"admin_token": "wrong-token", "name": "x"})
+    assert r.status_code == 401
+
+
+def test_router_stats_and_report_still_401_without_key():
+    c = _router_client()
+    assert c.get("/dashboard/stats").status_code == 401
+    assert c.get("/dashboard/report").status_code == 401
+    assert c.get("/dashboard/stats?key=sk-gate-nope").status_code == 401
+    assert c.get("/dashboard/report?key=sk-gate-nope").status_code == 401
 
 
 def test_router_stats_key_scoping():

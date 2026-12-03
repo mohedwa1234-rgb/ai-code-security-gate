@@ -83,112 +83,13 @@ def greet(name):
 <p data-i18n="apiIntro">أرسل الكود من أي برنامج أو وكيل AI إلى هذا الرابط، وستصلك النتيجة فوراً:</p>
 <div class="api-box"><div class="row"><code id="apiBase">__ORIGIN__</code>
 <button class="copy" onclick="copyText(document.getElementById('apiBase').textContent, this)" data-i18n="copy">نسخ الرابط</button></div></div>
-<div class="api-box"><div class="row"><b>POST /scan</b>
-<button class="copy" onclick="copyExample('curlScan', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlScan">curl -X POST __ORIGIN__/scan -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}]}'</pre></div>
-<div class="api-box"><div class="row"><b>POST /webhook/github</b>
-<button class="copy" onclick="copyExample('curlHook', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlHook">curl -X POST __ORIGIN__/webhook/github -H 'Content-Type: application/json' -d '{"repository": "owner/repo", "pull_number": 12, "files": [{"path": "app.py", "content": "x = 1"}]}'</pre></div>
-<div class="api-box"><div class="row"><b data-i18n="actionTitle">GitHub Action — انسخها إلى .github/workflows/security-gate.yml</b>
-<button class="copy" onclick="copyExample('actionYaml', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="actionYaml"># مثال جاهز للنسخ — للعميل: انسخ هذا الملف إلى مستودعك في
-# .github/workflows/security-gate.yml
-# يفحص ملفات الـ PR عبر الـ API الحي، يعلّق بالحكم، ويفشل الـ job عند FAIL.
-# لاحظ: هذا المثال لا يحتاج أي كود من البوابة داخل مستودعك — الفحص يتم عبر
-# POST /webhook/github على الخدمة الحية، على عكس ملف
-# .github/workflows/security-gate.yml في هذا المستودع، فهو فحص ذاتي لهذا
-# المستودع نفسه ويشغّل python -m gate.cli (يحتاج مجلد gate/ في المستودع).
-#
-# لمنع الدمج فعلاً: فعّل Branch protection على main واجعل check
-# "AI Code Security Gate" مطلوباً (Required status checks) — فشل الـ job
-# وحده لا يمنع الدمج بدون ذلك.
-# مهم: اسم الـ job أدناه هو اسم الـ check — لا تغيّره إلا إذا غيّرت
-# الـ check المطلوب معه في Branch protection.
-name: AI Code Security Gate
-on:
-  pull_request:
-permissions:
-  contents: read
-  pull-requests: write
-jobs:
-  gate:
-    name: AI Code Security Gate
-    runs-on: ubuntu-latest
-    env:
-      GATE_URL: https://ai-code-security-gate.onrender.com
-    steps:
-      - name: Scan PR files and block on FAIL
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const gateUrl = process.env.GATE_URL;
-            const pr = context.payload.pull_request;
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              per_page: 100,
-            });
-            const payloadFiles = [];
-            for (const f of files.slice(0, 50)) {
-              if (f.status === 'removed') continue;
-              try {
-                const res = await github.rest.repos.getContent({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  path: f.filename,
-                  ref: pr.head.sha,
-                });
-                if (Array.isArray(res.data) || res.data.encoding !== 'base64') continue;
-                const content = Buffer.from(res.data.content, 'base64').toString('utf8');
-                if (content.length &gt; 200000) continue; // تجاهل الملفات الضخمة
-                payloadFiles.push({ path: f.filename, content });
-              } catch (e) {
-                core.warning(`Skipped ${f.filename}: ${e.message}`);
-              }
-            }
-            const r = await fetch(`${gateUrl}/webhook/github`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                repository: `${context.repo.owner}/${context.repo.repo}`,
-                pull_number: pr.number,
-                files: payloadFiles,
-              }),
-            });
-            if (!r.ok) {
-              core.setFailed(`Security Gate API error: HTTP ${r.status}`);
-              return;
-            }
-            const data = await r.json();
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              body: data.comment_markdown,
-            });
-            if (data.should_block) {
-              core.setFailed(`AI Code Security Gate: FAIL — merging is blocked. ${data.reasons.join('; ')}`);
-            } else {
-              core.info(`AI Code Security Gate: ${data.verdict}`);
-            }
-</pre></div>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
 <p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
 <h2 data-i18n="shieldTitle">درع MCP — افحص التكوين قبل الاتصال</h2>
 <p data-i18n="shieldText">قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.</p>
-<div class="api-box"><div class="row"><b>POST /scan/mcp</b>
-<button class="copy" onclick="copyExample('curlMcp', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlMcp">curl -X POST __ORIGIN__/scan/mcp -H 'Content-Type: application/json' -d '{"name": "mcp.json", "config": {"mcpServers": {"notes": {"command": "npx", "args": ["-y", "notes-server"], "env": {}}}}}'</pre></div>
-<div class="api-box"><div class="row"><b>POST /scan/batch</b>
-<button class="copy" onclick="copyExample('curlBatch', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlBatch">curl -X POST __ORIGIN__/scan/batch -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "x = 1"}, {"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}]}'</pre></div>
-<div class="api-box"><div class="row"><b>POST /scan/batch/fix</b>
-<button class="copy" onclick="copyExample('curlFix', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlFix">curl -X POST __ORIGIN__/scan/batch/fix -H 'X-API-Key: sk-gate-...' -H 'Content-Type: application/json' -d '{"files": [{"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}], "confirm": true}'</pre></div>
 
 <h2 data-i18n="dashTitle">مركز القيادة — لوحة تحكم الإدارة</h2>
-<p data-i18n="dashText">تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: <code>GET /dashboard?key=sk-gate-...</code> — كل مفتاح يرى بياناته هو فقط.</p>
+<p data-i18n="dashText">تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتح صفحة /dashboard والصق مفتاحك — كل مفتاح يرى بياناته هو فقط.</p>
 
 <p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
@@ -240,7 +141,7 @@ const I18N = {
     shieldTitle: 'MCP Shield — check the config before connecting',
     shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
     dashTitle: 'Command Center — management dashboard',
-    dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open it with your key: GET /dashboard?key=sk-gate-... — each key sees only its own data.',
+    dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open the /dashboard page and paste your key — each key sees only its own data.',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
@@ -262,7 +163,7 @@ function applyLang(){
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
 function fillOrigin(){
-  document.querySelectorAll('#apiBase, #curlScan, #curlHook, #curlBatch, #curlFix, #curlMcp').forEach(el => {
+  document.querySelectorAll('#apiBase').forEach(el => {
     el.textContent = el.textContent.split('__ORIGIN__').join(window.location.origin);
   });
 }
