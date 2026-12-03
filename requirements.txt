@@ -1,0 +1,6 @@
+pyyaml>=6.0
+fastapi>=0.110
+uvicorn>=0.29
+# للفحص المحلي الكامل فقط (اختياري، لا يلزم لـ Render):
+# bandit>=1.7
+# semgrep — يُثبَّت من الـ Action: pip install semgrep

@@ -1,0 +1,39 @@
+name: 'AI Code Security Gate'
+description: 'افحص الكود المولّد بالذكاء الاصطناعي قبل الدمج — Semgrep + Gitleaks + Bandit + كاشفات مدمجة. يمنع الدمج عند Critical أو سر مكشوف.'
+author: 'AI Code Security Gate'
+branding:
+  icon: 'shield'
+  color: 'red'
+inputs:
+  path:
+    description: 'المسار المراد فحصه'
+    required: false
+    default: '.'
+  policy:
+    description: 'مسار policy.yaml'
+    required: false
+    default: 'policy.yaml'
+  fail-on:
+    description: 'متى يفشل الـ Action: fail أو warn'
+    required: false
+    default: 'fail'
+runs:
+  using: 'composite'
+  steps:
+    - name: Install scanners
+      shell: bash
+      run: |
+        pip install -q semgrep bandit pyyaml 2>/dev/null || pip install -q bandit pyyaml
+        curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.0/gitleaks_8.24.0_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz && tar -xzf /tmp/gitleaks.tar.gz -C /tmp && sudo mv /tmp/gitleaks /usr/local/bin/ || true
+    - name: Run Security Gate
+      shell: bash
+      run: |
+        python -m gate.cli scan "${{ inputs.path }}" --policy "${{ inputs.policy }}" --format markdown --output gate-report.md || echo "GATE_EXIT=$?" >> $GITHUB_ENV
+        cat gate-report.md >> $GITHUB_STEP_SUMMARY || true
+    - name: Upload SARIF to GitHub Code Scanning
+      shell: bash
+      run: python -m gate.cli scan "${{ inputs.path }}" --policy "${{ inputs.policy }}" --format sarif --output gate.sarif || true
+    - name: Fail if blocked
+      shell: bash
+      run: |
+        if [ "${{ inputs.fail-on }}" = "fail" ]; then python -m gate.cli scan "${{ inputs.path }}" --policy "${{ inputs.policy }}" --format text; fi

@@ -1,0 +1,9 @@
+# Policy Gate — سياسة العميل الافتراضية
+# غيّر القيم حسب كل عميل. هذه هي "الوصفة" التي تُباع.
+policy:
+  block_on_secrets: true    # احظر أي سر مكشوف — دائماً
+  block_on_critical: true   # احظر أي Critical
+  block_on_high: false      # High يمر مع تحذير (غيّرها لـ true لعميل صارم)
+  warn_on_high: true
+  max_critical: 0
+  max_high: 999

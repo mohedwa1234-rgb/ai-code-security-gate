@@ -1,0 +1,97 @@
+# 🛡️ AI Code Security Gate — بوابة أمان الكود المولّد بالذكاء الاصطناعي
+
+طبقة تفتيش إلزامية تعترض الكود قبل أن يصل إلى المستودع أو الإنتاج، وتقرر: **هل يمر هذا الكود أم يُحظر؟**
+
+الكود المولّد بالذكاء الاصطناعي أسرع من قدرة البشر على مراجعته. هذه البوابة تعطي حكماً آلياً سريعاً: **PASS / WARN / FAIL**.
+
+## المشكلة التي تحلّها
+
+- ثغرات متكررة: الكود المولّد يعيد إنتاج أنماط خطرة (حقن أوامر، أسرار مكشوفة، تجاوز مصادقة).
+- إنهاك المراجعة البشرية: لا يمكن قراءة كل سطر ولّده Copilot أو Cursor.
+- فقدان الثقة: الفريق لا يعرف إن كان الكود جاهزاً للشحن (SHIP) أم لا.
+
+## نقاط الاعتراض الثلاث
+
+| النقطة | كيف | الملف |
+|---|---|---|
+| 1. قبل الـ Commit | Pre-commit Hook يمنع الحفظ | `scripts/pre-commit-hook.sh` |
+| 2. على مستوى الـ Pull Request | GitHub Action يفحص، يعلّق، ويمنع الدمج | `action.yml` + `.github/workflows/security-gate.yml` |
+| 3. على مستوى الوكيل | API فوري لأي وكيل AI قبل اقتراح الكود | `gate/api.py` — `POST /scan` |
+
+## المحركات (لا نبني محركاً من الصفر)
+
+نبدأ بثلاثة فقط — تغطي 80% من المخاطر:
+
+- **Semgrep** — SAST متعدد اللغات
+- **Gitleaks** — الأسرار المكشوفة
+- **Bandit** — أمان Python
+
+وفوقها **كاشفات مدمجة** تعمل بدون أي تثبيت، حتى يشتغل الـ MVP على أي جهاز فوراً. إذا لم تكن الأدوات الخارجية مثبّتة، البوابة تشتغل بالكاشفات المدمجة وتذكر في التقرير أي محركات عملت فعلاً.
+
+## طبقة القرار — Policy Gate
+
+هذه هي القيمة التجارية. لا نقول "وجدنا 47 مشكلة"، نقول "هذا الـ PR لا يمكن دمجه لأن فيه مفتاح API مكشوف".
+
+السياسة الافتراضية في `policy.yaml`:
+
+- أي سر مكشوف → **FAIL**
+- أي Critical → **FAIL**
+- أي High → **WARN** (يمر مع تحذير)
+- Medium وما دون → **PASS**
+
+كل عميل يخصّص سياسته. هذه هي "الوصفة" التي تُباع.
+
+## التشغيل السريع
+
+```bash
+pip install pyyaml
+# فحص مجلد — يطبع تقرير Markdown ويخرج بكود 1 عند FAIL
+python -m gate.cli scan ./examples/vulnerable
+
+# مثال نظيف — يجب أن يمر
+python -m gate.cli scan ./examples/clean
+
+# تقرير SARIF لتبويب Security في GitHub
+python -m gate.cli scan . --format sarif --output gate.sarif
+
+# تقرير JSON
+python -m gate.cli scan . --format json --output gate.json
+
+# خادم API
+pip install fastapi uvicorn
+uvicorn gate.api:app --port 8000
+curl -X POST localhost:8000/scan -H 'Content-Type: application/json' \
+  -d '{"files": [{"path": "app.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
+```
+
+أكواد الخروج: `0 = PASS`، `1 = FAIL`، `2 = WARN` — ليفهمها GitHub Action والـ Hook.
+
+## التكامل مع GitHub — سطران للعميل
+
+انسخ `.github/workflows/security-gate.yml` إلى مستودعك. عند كل PR:
+
+1. يشغّل الفحص
+2. يرفع النتائج بصيغة SARIF إلى تبويب Security
+3. ينشر تعليقاً على الـ PR بالحكم والتفاصيل
+4. يمنع الدمج عند FAIL
+
+## Pre-commit Hook
+
+```bash
+bash scripts/install-hook.sh
+```
+
+## خطة التنفيذ
+
+- **المرحلة 0 (أسبوعان):** MVP يدوي — 3 عملاء محتملين، "أرسل رابط الـ PR وسأرد خلال ساعة بتقرير". شغّل `python -m gate.cli scan` يدوياً.
+- **المرحلة 1 (أسابيع 3-5):** أتمتة أولية — الـ Action أعلاه + تعليق تلقائي. أول عميل يدفع اشتراكاً شهرياً (حتى 99 دولاراً) مقابل حظر الدمج تلقائياً.
+- **المرحلة 2 (أسابيع 6-10):** أضف Trivy (تبعيات) و Checkov (IaC) + لوحة تحكم.
+- **المرحلة 3 (الشهر 3+):** MCP Server للوكلاء + Multi-tenancy + SOC 2.
+
+## ملاحظة قانونية
+
+Semgrep و Bandit و Gitleaks و Trivy و Checkov و OSV-Scanner مفتوحة المصدر بتراخيص تسمح بالاستخدام التجاري (معظمها Apache 2.0 أو MIT أو BSD). CodeQL له شروط خاصة — لم نضمّنه في الـ MVP، تحقق من ترخيصه قبل تضمينه في منتج تجاري.
+
+## الرخصة
+
+MIT — انظر `LICENSE`.

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+gate-report.md
+gate.sarif
+gate.json
