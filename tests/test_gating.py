@@ -111,19 +111,13 @@ def test_webhook_still_keyless(client):
 
 # ---- landing page: no API URL, no free scan UI, buy section kept ----
 
-def test_landing_has_no_api_url_and_no_free_scan_ui(client):
+def test_landing_has_no_api_url(client):
     r = client.get("/")
     assert r.status_code == 200
     t = r.text
     assert "__ORIGIN__" not in t
     assert "onrender.com" not in t
     assert "apiBase" not in t
-    assert "scanBtn" not in t
-    assert 'id="code"' not in t
-    assert 'id="out"' not in t
-    assert 'id="verdict"' not in t
-    assert "افحص الكود الآن" not in t
-    assert "Scan code now" not in t
     assert "استخدام الـ API" not in t
     assert "Using the API" not in t
     assert "نسخ الرابط" not in t
@@ -141,6 +135,6 @@ def test_landing_keeps_buy_section_and_dashboard(client):
     assert "dashTitle" in t
     assert "batchTitle" in t
     assert "shieldTitle" in t
-    # paid-flow wording: API access comes with a purchased key
-    assert "لا استخدام مجاني علني" in t
-    assert "no free public use" in t
+    # trial wording: 5 free trial scans, then buy a key
+    assert "5 فحوصات تجريبية مجانية" in t
+    assert "5 free trial scans" in t

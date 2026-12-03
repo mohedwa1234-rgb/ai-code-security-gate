@@ -1,8 +1,11 @@
 """FastAPI service — نقطة اعتراض للوكلاء والـ PR.
 GET  /        -> صفحة هبوط ثنائية اللغة (عربي / English) مع زر تبديل لغة،
-               وقسم "كيف يعمل النظام؟" وقسم شراء ذاتي للمفاتيح —
-               الوصول إلى الـ API يكون مع مفتاح مشترى فقط، بلا فحص مجاني علني
+               وصندوق تجربة محدود (5 فحوصات مجانية) وقسم شراء ذاتي —
+               الوصول إلى الـ API يكون مع مفتاح مشترى فقط
 GET  /health
+POST /scan/try  {files: [ملف واحد حتى 10KB]} -> {verdict, counts, findings}
+  تجربة مجانية بلا مفتاح وبلا فوترة؛ حد المتصفح 5 محاولات، وسقف احتياطي
+  20 محاولة يومياً لكل IP (مجزّأ بـ SHA-256)
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
 POST /scan/batch  {files: [{path, content}]} (حتى 100 ملف) ->
   {total, clean_count, quarantined_count, skipped, survivors, quarantine,
@@ -25,7 +28,8 @@ import hashlib
 import json
 import logging
 import os
-from fastapi import FastAPI, Header, HTTPException, Query
+from datetime import datetime, timezone
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -64,15 +68,26 @@ code{word-break:break-all}
 .badge{font-size:20px;font-weight:bold}</style></head><body>
 <div class="top"><h1>🛡️ AI Code Security Gate</h1>
 <button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
-<p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — اشترِ مفتاحاً وافحص كودك قبل الدمج:
-<b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور). الوصول إلى الـ API يكون مع مفتاح مشترى — لا استخدام مجاني علني.</p>
+<p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
+<b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
 <h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
 <ol>
-<li data-i18n="how1"><b>اشترِ مفتاحاً:</b> أرسل USDC واحصل على مفتاحك فوراً من قسم الشراء أدناه — بدون انتظار.</li>
+<li data-i18n="how1"><b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.</li>
 <li data-i18n="how2"><b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.</li>
 <li data-i18n="how3"><b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.</li>
 </ol>
+<h2 data-i18n="tryTitle">جرّب الفحص — 5 فحوصات مجانية</h2>
+<p data-i18n="tryText">الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.</p>
+<p id="tryLeft" class="badge"></p>
+<textarea id="code" placeholder="API_KEY = &quot;<redacted>&quot;&#10;import os&#10;os.system(user_input)">import os
+API_KEY="<redacted>"
+def greet(name):
+    return f"أهلاً {name}"</textarea><br><br>
+<button id="scanBtn" onclick="scanTry()" data-i18n="scan">افحص الكود الآن</button>
+<p id="verdict" class="badge"></p>
+<pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
+<p id="tryDone" style="display:none"><span data-i18n="tryDone">انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.</span> <a href="#buyForm" data-i18n="tryBuyLink">اشترِ مفتاحك</a></p>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
 <p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
 <h2 data-i18n="shieldTitle">درع MCP — افحص التكوين قبل الاتصال</h2>
@@ -102,11 +117,11 @@ code{word-break:break-all}
 <script>
 const I18N = {
   ar: {
-    subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور). الوصول إلى الـ API يكون مع مفتاح مشترى — لا استخدام مجاني علني.',
+    subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
     policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
     title: 'AI Code Security Gate — بوابة أمان الكود',
     howTitle: 'كيف يعمل النظام؟',
-    how1: '<b>اشترِ مفتاحاً:</b> أرسل USDC واحصل على مفتاحك فوراً من قسم الشراء أدناه — بدون انتظار.',
+    how1: '<b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.',
     how2: '<b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.',
     how3: '<b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.',
     batchTitle: 'الفحص الجماعي وقائمة العزل',
@@ -127,14 +142,25 @@ const I18N = {
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
     copyAddr: 'نسخ العنوان',
-    copied: 'تم النسخ ✓'
+    copied: 'تم النسخ ✓',
+    tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
+    tryText: 'الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.',
+    tryLeft: 'فحوصات مجانية متبقية: {n}',
+    tryDone: 'انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.',
+    tryBuyLink: 'اشترِ مفتاحك',
+    tryEmpty: 'الصق كوداً أولاً.',
+    tryWorking: 'جارٍ الفحص…',
+    tryError: 'تعذّر الفحص — حاول مجدداً.',
+    scan: 'افحص الكود الآن',
+    resultHere: 'النتيجة ستظهر هنا…',
+    secrets: 'أسرار'
   },
   en: {
-    subtitle: 'AI-generated code security gate — buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked). API access comes with a purchased key — no free public use.',
+    subtitle: 'AI-generated code security gate — 5 free trial scans, then buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
     policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
     title: 'AI Code Security Gate',
     howTitle: 'How does it work?',
-    how1: '<b>Buy a key:</b> send USDC and get your key instantly from the buy section below — no waiting.',
+    how1: '<b>Try it free:</b> paste code in the trial box below and scan it instantly — 5 free trial scans, then buy a key from the buy section to keep scanning.',
     how2: '<b>The gate scans it:</b> looking for exposed secrets, SQL injection, command injection, eval/exec and more — with Semgrep, Gitleaks, Bandit and built-in detectors.',
     how3: '<b>It issues a verdict:</b> <b>PASS</b> means ready to ship, <b>WARN</b> passes with a warning, <b>FAIL</b> means merging is blocked — with a comment ready to post on the PR.',
     batchTitle: 'Batch scanning & quarantine list',
@@ -155,7 +181,18 @@ const I18N = {
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
     copyAddr: 'Copy address',
-    copied: 'Copied ✓'
+    copied: 'Copied ✓',
+    tryTitle: 'Try a scan — 5 free trial scans',
+    tryText: 'Paste code and scan it instantly — you have 5 free trial scans; when they run out, buy a key from the section below.',
+    tryLeft: 'Free trial scans left: {n}',
+    tryDone: 'Your free trial scans are used up — buy a key to keep scanning.',
+    tryBuyLink: 'Buy your key',
+    tryEmpty: 'Paste some code first.',
+    tryWorking: 'Scanning…',
+    tryError: 'Scan failed — please try again.',
+    scan: 'Scan code now',
+    resultHere: 'The result will appear here…',
+    secrets: 'Secrets'
   }
 };
 let lang = localStorage.getItem('gate-lang') || 'ar';
@@ -174,6 +211,7 @@ function applyLang(){
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
   localStorage.setItem('gate-lang', lang);
+  if (typeof updateTryLeft === 'function') updateTryLeft();
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
 function copyText(text, btn){
@@ -226,6 +264,41 @@ async function buyKey(){
     res.style.display = 'block';
   } catch (e) { msg.textContent = I18N[lang].buyError; }
 }
+const TRY_KEY = 'gate-try-left';
+const TRY_MAX = 5;
+function tryLeft(){
+  let n = parseInt(localStorage.getItem(TRY_KEY), 10);
+  if (isNaN(n)) { n = TRY_MAX; localStorage.setItem(TRY_KEY, String(n)); }
+  return n;
+}
+function updateTryLeft(){
+  const el = document.getElementById('tryLeft');
+  if (!el) return;
+  const n = tryLeft();
+  el.textContent = I18N[lang].tryLeft.replace('{n}', n);
+  const done = n <= 0;
+  document.getElementById('code').disabled = done;
+  document.getElementById('scanBtn').disabled = done;
+  document.getElementById('tryDone').style.display = done ? 'block' : 'none';
+}
+async function scanTry(){
+  const codeEl = document.getElementById('code');
+  const verdictEl = document.getElementById('verdict');
+  if (!codeEl.value.trim()) { verdictEl.textContent = I18N[lang].tryEmpty; return; }
+  if (tryLeft() <= 0) { updateTryLeft(); return; }
+  verdictEl.textContent = I18N[lang].tryWorking;
+  try {
+    const r = await fetch('/scan/try',{method:'POST',headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({files:[{path:'app.py',content:codeEl.value}]})});
+    const d = await r.json();
+    if (!r.ok) { verdictEl.textContent = I18N[lang].tryError; return; }
+    const emoji = d.verdict==='PASS'?'✅':d.verdict==='FAIL'?'🚫':'⚠️';
+    verdictEl.textContent = emoji+' '+d.verdict+' — Critical: '+d.counts.critical+' | High: '+d.counts.high+' | '+I18N[lang].secrets+': '+d.secrets;
+    document.getElementById('out').textContent = JSON.stringify(d,null,2);
+    localStorage.setItem(TRY_KEY, String(tryLeft() - 1));
+    updateTryLeft();
+  } catch (e) { verdictEl.textContent = I18N[lang].tryError; }
+}
 fillWallet();
 applyLang();
 </script>
@@ -276,6 +349,67 @@ def scan_code(payload: ScanIn,
               "findings": findings, "files_scanned": len(payload.files),
               "billing": billing_info}
     return result
+
+
+# ---- صندوق التجربة المحدود من صفحة الهبوط (بلا مفتاح وبلا فوترة) ----
+TRY_MAX_CONTENT = 10000
+TRY_DAILY_PER_IP = 20
+_try_ip_day: dict = {"day": "", "ips": {}}
+
+
+def _try_client_ip_hash(request: Request) -> str:
+    """هاش SHA-256 لعنوان IP — لا يُسجَّل العنوان الخام أبداً."""
+    xff = request.headers.get("x-forwarded-for", "")
+    ip = (xff.split(",")[0].strip() if xff else "") or (
+        request.client.host if request.client else "unknown")
+    return hashlib.sha256(ip.encode()).hexdigest()
+
+
+def _try_ip_used(ip_hash: str, day: str) -> int:
+    if _try_ip_day["day"] != day:
+        _try_ip_day["day"] = day
+        _try_ip_day["ips"] = {}
+    return _try_ip_day["ips"].get(ip_hash, 0)
+
+
+def _try_ip_bump(ip_hash: str, day: str) -> None:
+    if _try_ip_day["day"] != day:
+        _try_ip_day["day"] = day
+        _try_ip_day["ips"] = {}
+    _try_ip_day["ips"][ip_hash] = _try_ip_day["ips"].get(ip_hash, 0) + 1
+
+
+class TryIn(BaseModel):
+    files: list[FileIn] = []
+
+
+@app.post("/scan/try")
+def scan_try(payload: TryIn, request: Request):
+    """تجربة مجانية محدودة من صندوق التجربة في صفحة الهبوط — ملف واحد
+    حتى 10KB، بلا مفتاح وبلا فوترة وبلا قياس. حد المتصفح 5 محاولات
+    (localStorage)؛ والخادم يفرض سقفاً احتياطياً 20 محاولة يومياً لكل
+    IP (هاش SHA-256 فقط — لا يُحفظ العنوان الخام ولا يُسجَّل)."""
+    if len(payload.files) != 1:
+        raise HTTPException(status_code=400,
+                            detail="exactly one file is required")
+    f = payload.files[0]
+    if len(f.content) > TRY_MAX_CONTENT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"file too large: max {TRY_MAX_CONTENT} chars")
+    day = datetime.now(timezone.utc).date().isoformat()
+    ip_hash = _try_client_ip_hash(request)
+    if _try_ip_used(ip_hash, day) >= TRY_DAILY_PER_IP:
+        raise HTTPException(
+            status_code=429,
+            detail="daily trial limit reached — buy a key to keep scanning")
+    policy = load_policy()
+    verdict, findings = _scan_one(f.path, f.content, policy)
+    decision = decide(findings, policy)
+    _try_ip_bump(ip_hash, day)
+    return {"verdict": verdict, "counts": decision["counts"],
+            "secrets": decision["secrets"], "reasons": decision["reasons"],
+            "findings": findings, "files_scanned": 1}
 
 
 # ---- الفحص الجماعي التلقائي + قائمة العزل + الإصلاح المدفوع ----
