@@ -82,6 +82,8 @@ def greet(name):
 # لمنع الدمج فعلاً: فعّل Branch protection على main واجعل check
 # "AI Code Security Gate" مطلوباً (Required status checks) — فشل الـ job
 # وحده لا يمنع الدمج بدون ذلك.
+# مهم: اسم الـ job أدناه هو اسم الـ check — لا تغيّره إلا إذا غيّرت
+# الـ check المطلوب معه في Branch protection.
 name: AI Code Security Gate
 on:
   pull_request:
@@ -90,6 +92,7 @@ permissions:
   pull-requests: write
 jobs:
   gate:
+    name: AI Code Security Gate
     runs-on: ubuntu-latest
     env:
       GATE_URL: https://ai-code-security-gate.onrender.com
