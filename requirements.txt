@@ -1,6 +1,7 @@
 pyyaml>=6.0
 fastapi>=0.110
 uvicorn>=0.29
+httpx>=0.27  # مصلح Gemini عبر REST (gate/fixer.py) — بلا SDK إضافي
 fastmcp>=2.0  # خادم MCP مركَّب داخل الـ API على /mcp
 psycopg[binary]>=3.2  # Postgres (Neon) عندما يتوفر DATABASE_URL — وإلا SQLite محلي
 # للفحص المحلي الكامل فقط (اختياري، لا يلزم لـ Render):

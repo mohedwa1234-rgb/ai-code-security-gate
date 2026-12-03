@@ -210,6 +210,31 @@ def charge(key_id: int, endpoint: str = "scan") -> dict:
         return info
 
 
+def charge_cents(key_id: int, cents: int, endpoint: str = "fix") -> dict:
+    """اخصم مبلغاً محدداً بالسنت من الرصيد (للإصلاح مثلاً: 3 سنت لكل ملف
+    تم إصلاحه فعلاً). لا يستهلك الفحوصات المجانية — الإصلاح مدفوع دائماً.
+    يرفع InsufficientBalance عند عدم كفاية الرصيد."""
+    with _connect() as conn:
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
+        if row is None:
+            raise InvalidKey()
+        row = dict(row)
+        if row["balance_cents"] < cents:
+            raise InsufficientBalance(
+                row["balance_cents"],
+                max(0, FREE_SCANS_PER_KEY - row["free_scans_used"]))
+        _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents - ? "
+                       "WHERE id = ?", (cents, key_id))
+        _execute(conn, "INSERT INTO usage_log (key_id, endpoint, charged_cents, created_at) "
+                       "VALUES (?, ?, ?, ?)", (key_id, endpoint, cents, _now()))
+        new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                           (key_id,)).fetchone()
+        info = balance_info(dict(new_row))
+        info["charged_cents"] = cents
+        return info
+
+
 def receiving_wallet() -> str:
     return os.environ.get("RECEIVING_WALLET", "").strip()
 

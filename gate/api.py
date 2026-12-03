@@ -3,6 +3,13 @@ GET  /        -> صفحة فحص تفاعلية ثنائية اللغة (عرب�
                وقسم "كيف يعمل النظام؟" وأمثلة API جاهزة للنسخ
 GET  /health
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
+POST /scan/batch  {files: [{path, content}]} (حتى 100 ملف) ->
+  {total, clean_count, quarantined_count, skipped, survivors, quarantine,
+   fix_offer, summary_ar, summary_en, report_markdown} — فحص جماعي تلقائي
+  مع قائمة عزل ظاهرة (لا يُخفى أي ملف فيه مشكلة أبداً)
+POST /scan/batch/fix  {files: [{path, content, findings?}], confirm} ->
+  إصلاح تلقائي بالذكاء الاصطناعي (Gemini) بـ 3 سنت لكل ملف يُصلح فعلاً
+  فقط؛ بلا confirm يرجع عرض السعر فقط دون خصم
 POST /webhook/github  {repository, pull_number, files: [{path, content}]}
   -> {verdict, should_block, comment_markdown} — نقطة اعتراض الـ PR
 تشغيل: uvicorn gate.api:app --port 8000
@@ -13,8 +20,11 @@ import os
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from . import billing, detectors, report
+from . import billing, detectors, fixer, report
 from .policy import load_policy, decide
+
+MAX_BATCH_FILES = 100
+MAX_FILE_CHARS = 200000  # نفس حد الـ webhook — أكبر من ذلك يُتخطى بشفافية
 
 # MCP over HTTP على نفس الخدمة: يُنشأ تطبيق MCP هنا لأن FastAPI يحتاج
 # lifespan الخاص به في المُنشئ — بدونه يفشل /mcp بخطأ task group.
@@ -65,7 +75,7 @@ def greet(name):
 <button class="copy" onclick="copyText(document.getElementById('apiBase').textContent, this)" data-i18n="copy">نسخ الرابط</button></div></div>
 <div class="api-box"><div class="row"><b>POST /scan</b>
 <button class="copy" onclick="copyExample('curlScan', this)" data-i18n="copyExample">نسخ المثال</button></div>
-<pre id="curlScan">curl -X POST __ORIGIN__/scan -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'</pre></div>
+<pre id="curlScan">curl -X POST __ORIGIN__/scan -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}]}'</pre></div>
 <div class="api-box"><div class="row"><b>POST /webhook/github</b>
 <button class="copy" onclick="copyExample('curlHook', this)" data-i18n="copyExample">نسخ المثال</button></div>
 <pre id="curlHook">curl -X POST __ORIGIN__/webhook/github -H 'Content-Type: application/json' -d '{"repository": "owner/repo", "pull_number": 12, "files": [{"path": "app.py", "content": "x = 1"}]}'</pre></div>
@@ -153,6 +163,14 @@ jobs:
               core.info(`AI Code Security Gate: ${data.verdict}`);
             }
 </pre></div>
+<h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
+<p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: بـ 3 سنت لكل ملف يُصلح فعلاً ويجتاز إعادة الفحص فقط، وبعد تأكيدك أنت قبل أي خصم. الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
+<div class="api-box"><div class="row"><b>POST /scan/batch</b>
+<button class="copy" onclick="copyExample('curlBatch', this)" data-i18n="copyExample">نسخ المثال</button></div>
+<pre id="curlBatch">curl -X POST __ORIGIN__/scan/batch -H 'Content-Type: application/json' -d '{"files": [{"path": "app.py", "content": "x = 1"}, {"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}]}'</pre></div>
+<div class="api-box"><div class="row"><b>POST /scan/batch/fix</b>
+<button class="copy" onclick="copyExample('curlFix', this)" data-i18n="copyExample">نسخ المثال</button></div>
+<pre id="curlFix">curl -X POST __ORIGIN__/scan/batch/fix -H 'X-API-Key: sk-gate-...' -H 'Content-Type: application/json' -d '{"files": [{"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}], "confirm": true}'</pre></div>
 
 <p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
@@ -173,6 +191,8 @@ const I18N = {
     apiIntro: 'أرسل الكود من أي برنامج أو وكيل AI إلى هذا الرابط، وستصلك النتيجة فوراً:',
     apiNote: 'النتيجة تكون: verdict بقيمة PASS أو WARN أو FAIL، و should_block بقيمة true عند FAIL، مع comment_markdown جاهز للنشر على الـ PR.',
     actionTitle: 'GitHub Action — انسخها إلى .github/workflows/security-gate.yml',
+    batchTitle: 'الفحص الجماعي وقائمة العزل',
+    batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: بـ 3 سنت لكل ملف يُصلح فعلاً ويجتاز إعادة الفحص فقط، وبعد تأكيدك أنت قبل أي خصم. الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
     copy: 'نسخ الرابط',
     copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
@@ -193,6 +213,8 @@ const I18N = {
     apiIntro: 'Send code from any program or AI agent to this URL and get the result instantly:',
     apiNote: 'The result contains: verdict (PASS, WARN or FAIL), should_block (true on FAIL), and comment_markdown ready to post on the PR.',
     actionTitle: 'GitHub Action — copy into .github/workflows/security-gate.yml',
+    batchTitle: 'Batch scanning & quarantine list',
+    batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: 3¢ per file that is actually fixed and passes the re-scan, only after you confirm before any charge. Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
@@ -214,7 +236,7 @@ function applyLang(){
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
 function fillOrigin(){
-  document.querySelectorAll('#apiBase, #curlScan, #curlHook').forEach(el => {
+  document.querySelectorAll('#apiBase, #curlScan, #curlHook, #curlBatch, #curlFix').forEach(el => {
     el.textContent = el.textContent.split('__ORIGIN__').join(window.location.origin);
   });
 }
@@ -298,6 +320,301 @@ def scan_code(payload: ScanIn,
     if billing_info is not None:
         result["billing"] = billing_info
     return result
+
+    if billing_info is not None:
+        result["billing"] = billing_info
+    return result
+
+
+# ---- الفحص الجماعي التلقائي + قائمة العزل + الإصلاح المدفوع ----
+# القاعدة الذهبية: لا يُخفى أي ملف فيه مشكلة أبداً. كل ملف بحكم WARN أو FAIL
+# يظهر في قائمة عزل ظاهرة مع نتائجه، والتقرير يقول ذلك صراحة للعميل.
+
+def _scan_one(path: str, content: str, policy: dict):
+    """افحص ملفاً واحداً — يرجع (الحكم، النتائج)."""
+    findings = detectors.scan_text(path, content)
+    return decide(findings, policy)["verdict"], findings
+
+
+def _require_key(x_api_key: str | None) -> dict:
+    row = billing.verify_key(x_api_key or "")
+    if row is None:
+        raise HTTPException(status_code=401, detail="invalid API key")
+    return row
+
+
+def _batch_summary_ar(scanned: int, clean: int, quarantined: int, skipped: int) -> str:
+    s = (f"تم فحص {scanned} ملف، {clean} سليم، "
+         f"{quarantined} تم عزلهم (ولم يتم دمجهم لحمايتك)")
+    if skipped:
+        s += (f" — وتم تخطي {skipped} ملف (أكبر من 200KB) دون فحص، "
+              f"وهي ظاهرة في قائمة التخطي ولم تُخفَ.")
+    return s
+
+
+def _batch_report_markdown(total: int, scanned: int, clean: int, quarantined: int,
+                           skipped: list, survivors: list, quarantine: list,
+                           fix_offer: dict) -> str:
+    lines = [
+        "## 🛡️ AI Code Security Gate — تقرير الفحص الجماعي",
+        "",
+        f"- الملفات المستلمة: {total} | الملفات المفحوصة: {scanned} | "
+        f"السليمة: {clean} | المعزولة: {quarantined} | المتخطاة: {len(skipped)}",
+        "",
+        "**الملفات المعزولة لم تُدمج ولم تُخفَ** — هي ظاهرة في القائمة أدناه "
+        "لحمايتك، ويمكنك مراجعتها وإصلاحها قبل دمجها.",
+        "",
+    ]
+    if survivors:
+        lines.append("### ✅ الملفات السليمة")
+        lines.append("")
+        for s in survivors:
+            lines.append(f"- `{s['path']}` — {s['verdict']}")
+        lines.append("")
+    if quarantine:
+        lines.append("### 🚫 قائمة العزل (Quarantine)")
+        lines.append("")
+        lines.append("| الملف | الحكم | المشاكل |")
+        lines.append("|---|---|---|")
+        for q in quarantine:
+            issues = "; ".join(
+                f"`{f['rule_id']}` ({f['severity']}, سطر {f['line']})"
+                for f in q["findings"])
+            lines.append(f"| `{q['path']}` | {q['verdict']} | {issues or '—'} |")
+        lines.append("")
+        lines.append(f"**عرض الإصلاح:** {fix_offer['quarantined_count']} ملف معزول × "
+                     f"{fix_offer['price_per_file_cents']} سنت = "
+                     f"{fix_offer['total_price_cents']} سنت كحد أقصى — "
+                     f"ولا يُخصم إلا عن الملف الذي يُصلح فعلاً ويجتاز إعادة الفحص.")
+        lines.append("")
+    if skipped:
+        lines.append("### ⏭️ الملفات المتخطاة (لم تُفحص — ظاهرة هنا)")
+        lines.append("")
+        for s in skipped:
+            lines.append(f"- `{s['path']}` — {s['reason']}")
+        lines.append("")
+    if not quarantine and not skipped:
+        lines.append("لا توجد ملفات معزولة — كل الملفات المفحوصة سليمة. 🎉")
+        lines.append("")
+    lines.append("_تم الفحص بواسطة AI Code Security Gate._")
+    return "\n".join(lines)
+
+
+class BatchIn(BaseModel):
+    files: list[FileIn] = []
+
+
+@app.post("/scan/batch")
+def scan_batch(payload: BatchIn,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """فحص جماعي تلقائي حتى 100 ملف. PASS → الناجون، WARN/FAIL → العزل
+    (ظاهر دائماً مع النتائج). الملف الأكبر من 200KB يُتخطى بشفافية في
+    قائمة `skipped` ولا يُخفى. مع X-API-Key يُخصم 5 سنت لكل ملف يُفحص
+    (المجاني أولاً)؛ ويُتحقق من الرصيد مسبقاً فيرجع 402 ولا يفحص شيئاً
+    عند عدم كفايته. بدون مفتاح: تجربة مجانية."""
+    if len(payload.files) > MAX_BATCH_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"too many files: max {MAX_BATCH_FILES} per batch, got {len(payload.files)}")
+    policy = load_policy()
+    to_scan = []
+    skipped = []
+    for f in payload.files:
+        if len(f.content) > MAX_FILE_CHARS:
+            skipped.append({"path": f.path,
+                            "reason": f"file too large ({len(f.content)} chars > "
+                                      f"{MAX_FILE_CHARS}) — skipped, not scanned, not hidden"})
+        else:
+            to_scan.append(f)
+
+    key_row = None
+    if x_api_key:
+        key_row = _require_key(x_api_key)
+        # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
+        free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
+        payable = max(0, len(to_scan) - free_left)
+        required = payable * billing.PRICE_PER_SCAN_CENTS
+        if key_row["balance_cents"] < required:
+            raise HTTPException(status_code=402, detail={
+                "error": "insufficient_balance",
+                "message": ("Batch not scanned: balance cannot cover the whole batch. "
+                            "Top up USDC to continue."),
+                "required_cents": required,
+                "available_cents": key_row["balance_cents"],
+                "free_scans_left": free_left,
+                "files_to_scan": len(to_scan),
+                "price_cents": billing.PRICE_PER_SCAN_CENTS,
+                "pay": billing.payment_instructions(
+                    key_row["balance_cents"], free_left)["pay"],
+            })
+
+    survivors, quarantine = [], []
+    charged_total = 0
+    for f in to_scan:
+        if key_row is not None:
+            try:
+                info = billing.charge(key_row["id"], endpoint="scan/batch")
+            except billing.InsufficientBalance as e:
+                raise HTTPException(
+                    status_code=402,
+                    detail=billing.payment_instructions(e.balance_cents,
+                                                        e.free_scans_left))
+            charged_total += info["charged_cents"]
+        verdict, findings = _scan_one(f.path, f.content, policy)
+        if verdict == "PASS":
+            survivors.append({"path": f.path, "verdict": verdict})
+        else:
+            quarantine.append({"path": f.path, "verdict": verdict,
+                               "findings": findings,
+                               "fix_price_cents": fixer.FIX_PRICE_PER_FILE_CENTS})
+
+    fix_offer = {
+        "price_per_file_cents": fixer.FIX_PRICE_PER_FILE_CENTS,
+        "quarantined_count": len(quarantine),
+        "total_price_cents": len(quarantine) * fixer.FIX_PRICE_PER_FILE_CENTS,
+        "note": ("Fixing is optional and charged only per file that is actually "
+                 "fixed and passes the re-scan — 3¢ per fixed file. "
+                 "Call POST /scan/batch/fix with confirm=true."),
+    }
+    result = {
+        "total": len(payload.files),
+        "clean_count": len(survivors),
+        "quarantined_count": len(quarantine),
+        "skipped": skipped,
+        "survivors": survivors,
+        "quarantine": quarantine,
+        "fix_offer": fix_offer,
+        "summary_ar": _batch_summary_ar(len(to_scan), len(survivors),
+                                        len(quarantine), len(skipped)),
+        "summary_en": (f"Scanned {len(to_scan)} files: {len(survivors)} clean, "
+                       f"{len(quarantine)} quarantined (not merged, for your protection)"
+                       + (f", {len(skipped)} skipped (over 200KB, listed, not hidden)."
+                          if skipped else ".")),
+        "report_markdown": _batch_report_markdown(
+            len(payload.files), len(to_scan), len(survivors), len(quarantine),
+            skipped, survivors, quarantine, fix_offer),
+    }
+    if key_row is not None:
+        fresh = billing.verify_key(x_api_key)
+        info = billing.balance_info(fresh)
+        info["charged_cents"] = charged_total
+        result["billing"] = info
+    return result
+
+
+class FixFileIn(BaseModel):
+    path: str
+    content: str
+    findings: list[dict] | None = None
+
+
+class BatchFixIn(BaseModel):
+    files: list[FixFileIn] = []
+    confirm: bool = False
+
+
+@app.post("/scan/batch/fix")
+def fix_batch(payload: BatchFixIn,
+              x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """إصلاح تلقائي للملفات المعزولة (3 سنت لكل ملف يُصلح فعلاً فقط).
+    يتطلب X-API-Key. بلا confirm=true يرجع عرض السعر فقط دون خصم أو
+    إصلاح. مع confirm=true: يرسل كل ملف إلى مصلح AI، يعيد فحص النتيجة،
+    ويخصم 3 سنت فقط عما يجتاز إعادة الفحص — ما يفشل يبقى في العزل مجاناً."""
+    key_row = _require_key(x_api_key)
+    price = fixer.FIX_PRICE_PER_FILE_CENTS
+    n = len(payload.files)
+    if not payload.confirm:
+        return {
+            "status": "awaiting_confirmation",
+            "files": [f.path for f in payload.files],
+            "price_per_file_cents": price,
+            "file_count": n,
+            "total_price_cents": n * price,
+            "explanation_ar": ("الإصلاح اختياري: سيرسل كل ملف إلى مصلح ذكاء اصطناعي "
+                               "لإصلاح المشاكل المكتشفة، ثم يُعاد فحصه. الخصم (3 سنت) "
+                               "يتم فقط عن الملف الذي يُصلح فعلاً ويجتاز إعادة الفحص؛ "
+                               "أما الملف الذي يفشل إصلاحه فيبقى في العزل دون أي خصم. "
+                               "أرسل نفس الطلب مع confirm=true للمتابعة."),
+            "explanation_en": ("Fixing is optional: each file is sent to an AI fixer, "
+                               "then re-scanned. You are charged 3¢ only for a file "
+                               "that is actually fixed and passes the re-scan; files "
+                               "that fail to fix stay in quarantine at no charge. "
+                               "Send the same request with confirm=true to proceed."),
+        }
+    if not fixer.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="auto-fix unavailable: GEMINI_API_KEY is not configured on the server")
+    required = n * price
+    fresh = billing.verify_key(x_api_key)
+    if fresh["balance_cents"] < required:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_balance",
+            "message": "Fix not started: balance cannot cover the maximum fix cost. "
+                       "You are charged only for files actually fixed, but the full "
+                       "amount must be available upfront.",
+            "required_cents": required,
+            "available_cents": fresh["balance_cents"],
+            "price_per_file_cents": price,
+            "file_count": n,
+            "pay": billing.payment_instructions(fresh["balance_cents"], 0)["pay"],
+        })
+
+    policy = load_policy()
+    fixed, still = [], []
+    charged_total = 0
+    files_charged = 0
+    quota_hit = False
+    for f in payload.files:
+        if quota_hit:
+            still.append({"path": f.path, "verdict": "FAIL",
+                          "findings": f.findings or detectors.scan_text(f.path, f.content),
+                          "note": "fixer quota exhausted — try again later, no charge"})
+            continue
+        findings = f.findings if f.findings is not None else detectors.scan_text(f.path, f.content)
+        verdict = decide(findings, policy)["verdict"]
+        if verdict == "PASS" and not findings:
+            fixed.append({"path": f.path, "content": f.content,
+                          "note": "already clean — no fix needed, no charge"})
+            continue
+        try:
+            fixed_content = fixer.fix_code(f.path, f.content, findings)
+        except fixer.FixerQuotaExhausted:
+            quota_hit = True
+            still.append({"path": f.path, "verdict": verdict, "findings": findings,
+                          "note": "fixer quota exhausted — try again later, no charge"})
+            continue
+        if fixed_content is None:
+            still.append({"path": f.path, "verdict": verdict, "findings": findings,
+                          "note": "auto-fix did not produce a usable fix — kept in "
+                                  "quarantine, no charge"})
+            continue
+        new_verdict, new_findings = _scan_one(f.path, fixed_content, policy)
+        if new_verdict == "PASS":
+            billing.charge_cents(key_row["id"], price, endpoint="fix")
+            charged_total += price
+            files_charged += 1
+            fixed.append({"path": f.path, "content": fixed_content})
+        else:
+            still.append({"path": f.path, "verdict": new_verdict,
+                          "findings": new_findings,
+                          "note": "fixed code still has findings — kept in quarantine, "
+                                  "no charge"})
+    balance = billing.balance_info(billing.verify_key(x_api_key))
+    return {
+        "fixed": fixed,
+        "still_quarantined": still,
+        "charged_cents": charged_total,
+        "files_charged": files_charged,
+        "new_balance_cents": balance["balance_cents"],
+        "summary_ar": (f"تم إصلاح {len(fixed)} من أصل {n} ملفاً، وخصم {charged_total} سنت "
+                       f"(3 سنت لكل ملف تم إصلاحه فعلاً). الملفات التي لم تُصلح بقيت "
+                       f"في العزل دون أي خصم."),
+        "summary_en": (f"Fixed {len(fixed)} of {n} files, charged {charged_total} cents "
+                       f"(3¢ per file actually fixed). Files that could not be fixed "
+                       f"stayed in quarantine at no charge."),
+    }
+
 
 class GitHubWebhookIn(BaseModel):
     repository: str | None = None

@@ -140,6 +140,50 @@ curl -X POST localhost:8000/billing/topup -H 'Content-Type: application/json' \
 
 التخزين: عندما يتوفر `DATABASE_URL` تستخدم الفوترة Postgres (Neon — مجاني ودائم)، وإلا SQLite محلي (`billing.db`) للتطوير. على Render تُضبط `DATABASE_URL` من لوحة التحكم (Environment) بقيمة رابط اتصال Neon — وبهذا تبقى المفاتيح والأرصدة محفوظة عند إعادة النشر.
 
+## الفحص الجماعي وقائمة العزل والإصلاح التلقائي
+
+أرسل حتى 100 ملف دفعة واحدة إلى `POST /scan/batch` — تُفحص كلها تلقائياً:
+
+```bash
+curl -X POST localhost:8000/scan/batch -H 'Content-Type: application/json' \
+  -d '{"files": [{"path": "app.py", "content": "x = 1"},
+                  {"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
+# -> {"total": 2, "clean_count": 1, "quarantined_count": 1,
+#     "survivors": [{"path": "app.py", "verdict": "PASS"}],
+#     "quarantine": [{"path": "bad.py", "verdict": "FAIL", "findings": [...], "fix_price_cents": 3}],
+#     "summary_ar": "تم فحص 2 ملف، 1 سليم، 1 تم عزلهم (ولم يتم دمجهم لحمايتك)",
+#     "report_markdown": "## 🛡️ AI Code Security Gate — تقرير الفحص الجماعي\n...", ...}
+```
+
+**القاعدة الذهبية — لا يُخفى أي ملف فيه مشكلة أبداً:** السليم (PASS) يذهب إلى `survivors`، وأي ملف بحكم WARN أو FAIL يذهب إلى `quarantine` مع نتائجه كاملة، ويظهر في التقرير (`report_markdown`) مع سطر صريح أن الملفات المعزولة **لم تُدمج ولم تُخفَ**. الملف الأكبر من 200KB لا يُفحص، لكنه يظهر في قائمة `skipped` الشفافة ولا يُسقَط بصمت. أكثر من 100 ملف يرجع `400`.
+
+**الأسعار:** الفحص الجماعي بـ **5 سنت لكل ملف يُفحص** (نفس سعر الفحص الواحد، والمجاني أولاً، ومع `X-API-Key` يُتحقق من الرصيد مسبقاً فيرجع `402` ولا يفحص شيئاً عند عدم كفايته). وبدون مفتاح يبقى تجربة مجانية.
+
+### الإصلاح التلقائي — 3 سنت لكل ملف يُصلح فعلاً فقط
+
+بعد التقرير، يمكن للعميل أن يطلب إصلاح الملفات المعزولة عبر `POST /scan/batch/fix` (يتطلب `X-API-Key`):
+
+```bash
+# 1) بلا confirm: عرض سعر فقط — لا خصم ولا إصلاح
+curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
+  -d '{"files": [{"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}], "confirm": false}'
+# -> {"status": "awaiting_confirmation", "price_per_file_cents": 3, "total_price_cents": 3,
+#     "explanation_ar": "الإصلاح اختياري: ... الخصم (3 سنت) يتم فقط عن الملف الذي يُصلح فعلاً ..."}
+
+# 2) مع confirm=true: يُرسل كل ملف إلى مصلح ذكاء اصطناعي، يُعاد فحصه،
+#    ويُخصم 3 سنت فقط عما يجتاز إعادة الفحص — ما يفشل يبقى في العزل مجاناً
+curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
+  -H 'Content-Type: application/json' \
+  -d '{"files": [{"path": "bad.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}], "confirm": true}'
+# -> {"fixed": [{"path": "bad.py", "content": "..."}], "still_quarantined": [],
+#     "charged_cents": 3, "files_charged": 1, "new_balance_cents": 97, ...}
+```
+
+**قبل الخصم يُعلَم العميل:** الخطوة الأولى (بلا `confirm`) تعرض السعر الكامل (3 سنت × عدد الملفات) وتشرح أن الخصم يتم فقط عن الملفات التي تُصلح فعلاً، وأن ما يفشل يبقى في العزل مجاناً — ولا يحدث أي خصم قبل `confirm=true`. وعند التأكيد يُتحقق من الرصيد مسبقاً (3 سنت × عدد الملفات كحد أقصى) فيرجع `402` ولا يُصلح شيئاً عند عدم كفايته.
+
+**إعداد المصلح (Gemini — مجاني):** الإصلاح يستخدم Google Gemini عبر REST مباشرة (بلا SDK إضافي، `httpx` فقط). خذ مفتاحاً مجانياً من [Google AI Studio](https://aistudio.google.com) (بلا بطاقة ائتمانية) واضبطه متغير بيئة `GEMINI_API_KEY` (والنموذج اختيارياً `GEMINI_MODEL`، افتراضي `gemini-2.5-flash`). بلا المفتاح يرجع الإصلاح `503` قبل أي خصم. الحصة المجانية اليومية محدودة؛ عند انتهائها (429) يبقى الملف في العزل دون خصم مع ملاحظة «جرّب لاحقاً». المصلح لا يُسجِّل المفتاح ولا محتوى الملفات أبداً — فقط المسار ومعرّفات القواعد.
+
 ## التكامل مع GitHub — سطران للعميل
 
 انسخ `examples/github-action-client.yml` إلى مستودعك في `.github/workflows/security-gate.yml`.
