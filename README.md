@@ -196,6 +196,14 @@ curl -X POST localhost:8000/scan/batch/fix -H 'X-API-Key: sk-gate-...' \
 
 كل دورة مكتملة تُسجَّل في `GET /provenance` (بمفتاح API — كل عميل يرى سجلاته هو فقط): بصمتا SHA-256 للملف قبل الإصلاح وبعده، القواعد التي أُصلحت، `detected_by` و `verified_by`، وسعر الدورة. السجل **مُلحَق فقط (append-only) ومرتبط بالهاش**: `record_hash = sha256(prev_hash + canonical JSON)` — أي تعديل لاحق يكسر السلسلة، ويُكتشف عبر `GET /provenance/verify` الذي يعيد `{valid, records_checked}`. **لا يُخزَّن محتوى الملفات أبداً** (الأصل قد يحوي أسراراً) — بصمات فقط. التخزين Postgres عند توفر `DATABASE_URL` وإلا SQLite (`provenance.db`)، مثل الفوترة.
 
+## مركز القيادة — لوحة تحكم الإدارة
+
+`GET /dashboard?key=sk-gate-...` (صفحة HTML) و `GET /dashboard/stats` (JSON، بترويسة `X-API-Key` أو `?key=`) و `GET /dashboard/report` (تقرير تنفيذي Markdown أسبوعي).
+
+- **نقاط Gate Score (0–100):** `100 − 2×ملفات معزولة + 1×دورات مكتملة` (آخر 30 يوماً، مقيَّدة 0–100) — رقم واحد يتابعه المدير.
+- **اللوحة تعكس الأحداث المسجَّلة فقط** (ليست بثاً لحظياً)، وكل مفتاح يرى بياناته هو فقط.
+- التسجيل يتم عبر `gate/telemetry.py` (جدولا `usage_events` و `quarantine_items`؛ Postgres عند توفر `DATABASE_URL` وإلا SQLite).
+
 ## درع MCP — افحص التكوين قبل اتصال الوكيل (`POST /scan/mcp`)
 
 قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين:

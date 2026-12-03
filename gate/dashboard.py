@@ -1,0 +1,409 @@
+"""Command Center — لوحة تحكم الإدارة (الاحتفاظ) لبوابة أمان الكود.
+
+Gate Score (0–100) لمفتاح واحد خلال نافذة (افتراضي 30 يوماً):
+    score = clamp(100 - 2 × quarantined_files + 1 × completed_cycles, 0, 100)
+- كل ملف معزول يخصم نقطتين (خطر قائم).
+- كل دورة أمان مكتملة (إصلاح + تحقق مزدوج + سجل إثبات) تضيف نقطة.
+- مفتاح بلا بيانات يبدأ من 100.
+
+اللوحة تعكس الأحداث المسجَّلة فقط (ليست بثاً لحظياً): تُحدَّث عند كل
+فحص جماعي ودورة مكتملة تُسجَّل عبر gate/telemetry.py. المفتاح يرى
+بياناته هو فقط (يُتحقق عبر billing.verify_key).
+"""
+from __future__ import annotations
+
+import html
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import HTMLResponse, PlainTextResponse
+
+from gate import billing, telemetry
+
+router = APIRouter()
+
+# ---------- Gate Score ----------
+
+
+def _window_bounds(days: int, end: datetime | None = None) -> tuple[str, str]:
+    end_dt = end or datetime.now(timezone.utc)
+    start = (end_dt - timedelta(days=int(days))).isoformat()
+    return start, end_dt.isoformat()
+
+
+def gate_score(api_key_id: int, days: int = 30,
+               end: datetime | None = None) -> int:
+    """نقاط الإدارة 0–100: 100 ناقص 2 لكل ملف معزول، زائد 1 لكل دورة
+    مكتملة، ضمن النافذة، مقيَّدة بين 0 و100. `end` اختياري لحساب النقاط
+    «كما كانت» في تاريخ سابق (للمقارنة في التقرير التنفيذي)."""
+    start, end_s = _window_bounds(days, end)
+    events = telemetry.events_between(api_key_id, start, end_s)
+    quarantined = sum(e["files_quarantined"] for e in events)
+    cycles = sum(e["cycles_completed"] for e in events)
+    return max(0, min(100, 100 - 2 * quarantined + cycles))
+
+
+def _score_band(score: int) -> tuple[str, str]:
+    if score >= 90:
+        return "ممتاز", "#16a34a"
+    if score >= 70:
+        return "جيد", "#2563eb"
+    if score >= 50:
+        return "يحتاج انتباهاً", "#d97706"
+    return "خطر", "#dc2626"
+
+
+# ---------- stats ----------
+
+
+def _sums(events: list[dict]) -> dict:
+    return {
+        "files_scanned": sum(e["files_scanned"] for e in events),
+        "clean_count": sum(e["files_clean"] for e in events),
+        "quarantined_count": sum(e["files_quarantined"] for e in events),
+        "cycles_completed": sum(e["cycles_completed"] for e in events),
+    }
+
+
+def _recent_provenance(api_key_id: int, limit: int = 10) -> list[dict]:
+    """أحدث سجلات الإثبات — استيراد دفاعي: إن لم يوجد gate.provenance
+    بعد (أو فشل)، ترجع قائمة فارغة ولا تكسر اللوحة أبداً."""
+    try:
+        from gate import provenance
+        return provenance.list_records(api_key_id, limit=limit)
+    except Exception:
+        return []
+
+
+def _provenance_chain_ok(api_key_id: int) -> bool | None:
+    """صحة سلسلة الإثبات: True/False، أو None إن لم تتوفر السجلات."""
+    try:
+        from gate import provenance
+        return bool(provenance.verify_chain(api_key_id)["valid"])
+    except Exception:
+        return None
+
+
+def get_stats(api_key_id: int, days: int = 30) -> dict:
+    """إحصاءات مفتاح واحد: إجماليات النافذة + دلتا آخر 7 أيام مقابل
+    الـ 7 التي قبلها + عناصر العزل المفتوحة + سجلات الإثبات الأخيرة."""
+    now = datetime.now(timezone.utc)
+    days = int(days)
+    span = max(days, 14)
+    since = (now - timedelta(days=span)).isoformat()
+    events = telemetry.events_since(api_key_id, since)
+    win_start = (now - timedelta(days=days)).isoformat()
+    win = [e for e in events if e["created_at"] >= win_start]
+    totals = _sums(win)
+
+    recent_start = (now - timedelta(days=7)).isoformat()
+    prev_start = (now - timedelta(days=14)).isoformat()
+    recent = [e for e in events if e["created_at"] >= recent_start]
+    prev = [e for e in events
+            if prev_start <= e["created_at"] < recent_start]
+    r, p = _sums(recent), _sums(prev)
+    deltas = {
+        k: {"last_7d": r[k], "prev_7d": p[k], "delta": r[k] - p[k]}
+        for k in ("files_scanned", "quarantined_count", "cycles_completed")
+    }
+
+    quarantined = totals["quarantined_count"]
+    cycles = totals["cycles_completed"]
+    fix_rate = round(cycles / quarantined, 2) if quarantined else 0
+    open_items = telemetry.open_quarantine(api_key_id, limit=20)
+    return {
+        "api_key_id": int(api_key_id),
+        "days": days,
+        "files_scanned": totals["files_scanned"],
+        "clean_count": totals["clean_count"],
+        "quarantined_count": quarantined,
+        "cycles_completed": cycles,
+        "fix_success_rate": fix_rate,
+        "gate_score": gate_score(api_key_id, days=days),
+        "deltas": deltas,
+        "open_quarantine": open_items,
+        "open_quarantine_count": len(open_items),
+        "provenance": _recent_provenance(api_key_id, limit=10),
+        "provenance_chain_valid": _provenance_chain_ok(api_key_id),
+    }
+
+
+def daily_series(api_key_id: int, days: int = 14) -> list[dict]:
+    """سلسلة يومية {date, scanned, quarantined, fixed} لآخر N يوماً
+    (شاملة اليوم) — أيام بلا أحداث تظهر بأصفار."""
+    now = datetime.now(timezone.utc)
+    days = int(days)
+    start = (now - timedelta(days=days)).isoformat()
+    events = telemetry.events_since(api_key_id, start)
+    buckets: dict[str, dict] = {}
+    for i in range(days):
+        d = (now - timedelta(days=days - 1 - i)).date().isoformat()
+        buckets[d] = {"date": d, "scanned": 0, "quarantined": 0, "fixed": 0}
+    for e in events:
+        d = str(e["created_at"])[:10]
+        if d in buckets:
+            buckets[d]["scanned"] += e["files_scanned"]
+            buckets[d]["quarantined"] += e["files_quarantined"]
+            buckets[d]["fixed"] += e["cycles_completed"]
+    return [buckets[d] for d in sorted(buckets)]
+
+
+# ---------- HTML dashboard ----------
+
+_CSS = """
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+  background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+.wrap { max-width: 960px; margin: 0 auto; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+.sub { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+.hero { background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+  padding: 20px; text-align: center; margin-bottom: 16px; }
+.hero .num { font-size: 64px; font-weight: 800; line-height: 1; }
+.hero .lbl { font-size: 15px; color: #94a3b8; margin-top: 6px; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.card { flex: 1 1 150px; background: #1e293b; border: 1px solid #334155;
+  border-radius: 10px; padding: 14px; }
+.card .v { font-size: 26px; font-weight: 700; }
+.card .k { font-size: 13px; color: #94a3b8; }
+.card .d { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+.panel { background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+  padding: 16px; margin-bottom: 16px; }
+.panel h2 { font-size: 17px; margin: 0 0 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid #334155; }
+th { color: #94a3b8; font-weight: 600; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; }
+.badge-fail { background: #7f1d1d; color: #fecaca; }
+.badge-warn { background: #78350f; color: #fde68a; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.muted { color: #94a3b8; font-size: 13px; }
+.legend { font-size: 12px; color: #94a3b8; margin-top: 8px; }
+.legend span { margin-inline-end: 14px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+  vertical-align: middle; margin-inline-end: 4px; }
+"""
+
+
+def _svg_chart(series: list[dict]) -> str:
+    """رسم بياني شريطي SVG مضمّن (بلا اعتماديات): مفحوص / معزول / مُصلح."""
+    w, h = 720, 210
+    top, bottom = 12, 30
+    max_v = max([1] + [max(s["scanned"], s["quarantined"], s["fixed"])
+                       for s in series])
+    group_w = w / max(1, len(series))
+    bar_w, gap = 12, 3
+    colors = {"scanned": "#64748b", "quarantined": "#dc2626", "fixed": "#16a34a"}
+    parts = [f'<svg width="100%" viewBox="0 0 {w} {h}" '
+             f'role="img" aria-label="14-day trend chart">']
+    for i, s in enumerate(series):
+        x0 = i * group_w + (group_w - (3 * bar_w + 2 * gap)) / 2
+        for j, key in enumerate(("scanned", "quarantined", "fixed")):
+            v = s[key]
+            bh = (v / max_v) * (h - top - bottom) if v else 0
+            x = x0 + j * (bar_w + gap)
+            y = h - bottom - bh
+            parts.append(
+                f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w}" '
+                f'height="{bh:.1f}" fill="{colors[key]}" rx="2">'
+                f'<title>{s["date"]}: {key} = {v}</title></rect>')
+        lx = i * group_w + group_w / 2
+        parts.append(
+            f'<text x="{lx:.1f}" y="{h - 10}" font-size="9" fill="#94a3b8" '
+            f'text-anchor="middle">{html.escape(s["date"][5:])}</text>')
+    parts.append("</svg>")
+    parts.append(
+        '<div class="legend">'
+        '<span><i class="dot" style="background:#64748b"></i>مفحوص</span>'
+        '<span><i class="dot" style="background:#dc2626"></i>معزول</span>'
+        '<span><i class="dot" style="background:#16a34a"></i>مُصلح</span>'
+        "</div>")
+    return "".join(parts)
+
+
+def render_dashboard(api_key_id: int) -> str:
+    """صفحة HTML كاملة مستقلة للوحة التحكم — تعمل بلا بيانات (أصفار
+    و«لا توجد بيانات بعد») وبلا اعتماديات خارجية."""
+    stats = get_stats(api_key_id, days=30)
+    series = daily_series(api_key_id, days=14)
+    score = stats["gate_score"]
+    band, color = _score_band(score)
+    esc = html.escape
+
+    cards = [
+        ("ملفات مفحوصة", stats["files_scanned"], "آخر 30 يوماً"),
+        ("سليمة", stats["clean_count"], "PASS"),
+        ("معزولة", stats["quarantined_count"], "WARN / FAIL — ظاهرة أدناه"),
+        ("دورات مكتملة", stats["cycles_completed"],
+         "إصلاح + تحقق + سجل إثبات"),
+        ("نسبة نجاح الإصلاح", f'{int(stats["fix_success_rate"] * 100)}%',
+         "دورات مكتملة ÷ ملفات معزولة"),
+    ]
+    cards_html = "".join(
+        f'<div class="card"><div class="v">{esc(str(v))}</div>'
+        f'<div class="k">{esc(k)}</div><div class="d">{esc(d)}</div></div>'
+        for k, v, d in cards)
+
+    open_items = stats["open_quarantine"]
+    if open_items:
+        rows = "".join(
+            f'<tr><td class="mono">{esc(it["file_path"])}</td>'
+            f'<td><span class="badge badge-{"fail" if it["verdict"] == "FAIL" else "warn"}">'
+            f'{esc(it["verdict"])}</span></td>'
+            f'<td class="mono">{esc(", ".join(it.get("rules") or [])) or "—"}</td>'
+            f'<td class="muted">{esc(str(it["created_at"])[:10])}</td></tr>'
+            for it in open_items)
+        queue_html = ("<table><tr><th>الملف</th><th>الحكم</th><th>القواعد</th>"
+                      "<th>منذ</th></tr>" + rows + "</table>")
+    else:
+        queue_html = '<p class="muted">لا توجد عناصر معزولة مفتوحة — كل الملفات سليمة أو أُصلحت.</p>'
+
+    prov = stats["provenance"]
+    if prov:
+        prow = "".join(
+            f'<tr><td class="mono">{esc(str(r.get("file_path", "")))}</td>'
+            f'<td class="mono">{esc(str(r.get("record_hash", ""))[:12])}…</td>'
+            f'<td class="muted">{esc(str(r.get("created_at", ""))[:10])}</td>'
+            f'<td>{esc(str(r.get("status", "")))}</td></tr>'
+            for r in prov)
+        chain = stats["provenance_chain_valid"]
+        chain_note = ("سلسلة الأدلة سليمة ✓ — كل سجل مرتبط بهاش السابق."
+                      if chain is True else
+                      "تحذير: سلسلة الأدلة مكسورة — راجع السجلات."
+                      if chain is False else
+                      "تعذّر التحقق من السلسلة.")
+        prov_html = ("<table><tr><th>الملف</th><th>بصمة السجل</th>"
+                     "<th>التاريخ</th><th>الحالة</th></tr>" + prow + "</table>"
+                     f'<p class="muted">{esc(chain_note)}</p>')
+    else:
+        prov_html = ('<p class="muted">لا توجد سجلات إثبات بعد — تُنشأ سجلات '
+                     "الإثبات عند اكتمال أول دورة أمان.</p>")
+
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>مركز القيادة — AI Code Security Gate</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<h1>مركز القيادة — Command Center</h1>
+<p class="sub">لوحة إدارة وضعك الأمني — البيانات تعكس الأحداث المسجَّلة
+(تُحدَّث عند كل فحص جماعي ودورة مكتملة)، وهي خاصة بمفتاحك أنت فقط.</p>
+<div class="hero"><div class="num" style="color:{color}">{score}</div>
+<div class="lbl">Gate Score — {esc(band)} (0–100)</div>
+<div class="muted">100 − نقطتان لكل ملف معزول + نقطة لكل دورة مكتملة (آخر 30 يوماً)</div></div>
+<div class="cards">{cards_html}</div>
+<div class="panel"><h2>الاتجاه — آخر 14 يوماً</h2>
+{_svg_chart(series)}</div>
+<div class="panel"><h2>قائمة العزل المفتوحة ({stats["open_quarantine_count"]})</h2>
+{queue_html}</div>
+<div class="panel"><h2>سلسلة الأدلة — أحدث سجلات الإثبات</h2>
+{prov_html}</div>
+<p class="muted">بوابة أمان الكود — الفحص 5 سنت / الدورة المكتملة 25 سنتاً.
+الدورة = إصلاح + تحقق مزدوج مستقل + سجل إثبات مرتبط بالهاش.</p>
+</div></body></html>"""
+
+
+# ---------- executive report ----------
+
+
+def executive_report(api_key_id: int, days: int = 7) -> str:
+    """ملخص أسبوعي للمديرين (Markdown، عربي أولاً): الإجماليات، النقاط
+    الآن مقابل قبل 7 أيام، ما عُزل وما أُصلح، وما زال يحتاج انتباهاً،
+    وتوصية واحدة."""
+    now = datetime.now(timezone.utc)
+    days = int(days)
+    stats = get_stats(api_key_id, days=days)
+    score_now = gate_score(api_key_id, days=30)
+    score_before = gate_score(api_key_id, days=30,
+                              end=now - timedelta(days=7))
+    since = (now - timedelta(days=days)).isoformat()
+    quarantined = telemetry.quarantine_items_since(api_key_id, since)
+    fixed = telemetry.fixed_items_since(api_key_id, since)
+    open_items = stats["open_quarantine"]
+    start_d = (now - timedelta(days=days)).date().isoformat()
+    end_d = now.date().isoformat()
+
+    def _fmt_items(items, empty):
+        if not items:
+            return f"- {empty}\n"
+        out = []
+        for it in items:
+            rules = ", ".join(it.get("rules") or []) or "—"
+            out.append(f"- `{it['file_path']}` — {it['verdict']} ({rules})")
+        return "\n".join(out) + "\n"
+
+    if open_items:
+        rec = (f"أولوية هذا الأسبوع: أكمل دورات الأمان لـ "
+               f"{len(open_items)} ملفاً معزولاً ما زال مفتوحاً — كل ملف "
+               f"معزول هو خطر قائم حتى يُصلح ويُتحقق منه ويُوثَّق.")
+    elif quarantined:
+        rec = ("كل الملفات المعزولة في هذه الفترة أُصلحت ووُثّقت — حافظ "
+               "على وتيرة الفحص قبل كل دمج.")
+    else:
+        rec = ("لا ملفات معزولة — الوضع مستقر؛ استمر بالفحص الدوري قبل "
+               "كل دمج.")
+
+    return f"""# تقرير الوضع الأمني — بوابة أمان الكود
+الفترة: {start_d} إلى {end_d} (آخر {days} أيام)
+
+## الخلاصة
+- Gate Score: **{score_now}** (قبل 7 أيام: {score_before})
+- فُحص **{stats["files_scanned"]}** ملفاً: {stats["clean_count"]} سليم، {stats["quarantined_count"]} معزول، {stats["cycles_completed"]} دورة أمان مكتملة
+- نسبة نجاح الإصلاح: {int(stats["fix_success_rate"] * 100)}%
+
+## ما تم عزله في الفترة
+{_fmt_items(quarantined, "لا ملفات معزولة في هذه الفترة.")}
+## ما تم إصلاحه في الفترة
+{_fmt_items(fixed, "لم تكتمل أي دورة إصلاح في هذه الفترة.")}
+## ما زال يحتاج انتباهاً (عزل مفتوح)
+{_fmt_items(open_items, "لا عناصر معزولة مفتوحة.")}
+## التوصية
+{rec}
+"""
+
+
+# ---------- router ----------
+
+
+def _resolve_key(key: str | None = None,
+                 x_api_key: str | None = None) -> dict | None:
+    raw = (x_api_key or key or "").strip()
+    if not raw:
+        return None
+    return billing.verify_key(raw)
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page(key: str | None = Query(default=None)):
+    """صفحة لوحة التحكم — ?key=sk-gate-... (401 عند غياب مفتاح صالح)."""
+    row = _resolve_key(key=key)
+    if row is None:
+        raise HTTPException(
+            status_code=401,
+            detail="missing or invalid API key (?key=sk-gate-...)")
+    return HTMLResponse(render_dashboard(row["id"]))
+
+
+@router.get("/dashboard/stats")
+def dashboard_stats(
+        key: str | None = Query(default=None),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        days: int = Query(default=30, ge=1, le=365)):
+    """إحصاءات لوحة التحكم JSON — X-API-Key أو ?key=."""
+    row = _resolve_key(key=key, x_api_key=x_api_key)
+    if row is None:
+        raise HTTPException(status_code=401,
+                            detail="missing or invalid API key")
+    return get_stats(row["id"], days=days)
+
+
+@router.get("/dashboard/report", response_class=PlainTextResponse)
+def dashboard_report(key: str | None = Query(default=None),
+                     days: int = Query(default=7, ge=1, le=90)):
+    """التقرير التنفيذي الأسبوعي Markdown — ?key=sk-gate-..."""
+    row = _resolve_key(key=key)
+    if row is None:
+        raise HTTPException(
+            status_code=401,
+            detail="missing or invalid API key (?key=sk-gate-...)")
+    return PlainTextResponse(executive_report(row["id"], days=days))

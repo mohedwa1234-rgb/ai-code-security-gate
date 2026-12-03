@@ -29,7 +29,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import billing, detectors, fixer, mcp_shield, provenance, report, verify
+from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, report, telemetry, verify
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -42,6 +42,7 @@ _mcp_app = _mcp.http_app()
 
 app = FastAPI(title="AI Code Security Gate", version="0.1.0",
               lifespan=_mcp_app.lifespan)
+app.include_router(dashboard.router)
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 
@@ -186,6 +187,9 @@ jobs:
 <button class="copy" onclick="copyExample('curlFix', this)" data-i18n="copyExample">نسخ المثال</button></div>
 <pre id="curlFix">curl -X POST __ORIGIN__/scan/batch/fix -H 'X-API-Key: sk-gate-...' -H 'Content-Type: application/json' -d '{"files": [{"path": "bad.py", "content": "API_KEY = \\"sk-live-1234567890abcdef\\""}], "confirm": true}'</pre></div>
 
+<h2 data-i18n="dashTitle">مركز القيادة — لوحة تحكم الإدارة</h2>
+<p data-i18n="dashText">تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: <code>GET /dashboard?key=sk-gate-...</code> — كل مفتاح يرى بياناته هو فقط.</p>
+
 <p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
 const I18N = {
@@ -209,6 +213,8 @@ const I18N = {
     batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
     shieldTitle: 'درع MCP — افحص التكوين قبل الاتصال',
     shieldText: 'قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.',
+    dashTitle: 'مركز القيادة — لوحة تحكم الإدارة',
+    dashText: 'تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: GET /dashboard?key=sk-gate-... — كل مفتاح يرى بياناته هو فقط.',
     copy: 'نسخ الرابط',
     copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
@@ -233,6 +239,8 @@ const I18N = {
     batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: a complete assurance cycle (fix + re-scan + independent double verification + provenance record) at 25¢ per file that completes the cycle, only after you confirm before any charge. End-to-end cost per file from scan to completed fix: 30¢ (5¢ scan + 25¢ cycle). Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
     shieldTitle: 'MCP Shield — check the config before connecting',
     shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
+    dashTitle: 'Command Center — management dashboard',
+    dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open it with your key: GET /dashboard?key=sk-gate-... — each key sees only its own data.',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
@@ -488,6 +496,10 @@ def scan_batch(payload: BatchIn,
                                "findings": findings,
                                "fix_price_cents": fixer.CYCLE_PRICE_CENTS})
 
+    if key_row is not None:
+        telemetry.record_batch_scan(key_row["id"], len(to_scan),
+                                    len(survivors), quarantine)
+
     fix_offer = {
         "price_per_file_cents": fixer.CYCLE_PRICE_CENTS,
         "quarantined_count": len(quarantine),
@@ -683,6 +695,7 @@ def fix_batch(payload: BatchFixIn,
                       "cycle_price_cents": price,
                       "provenance_record_id": prov_id,
                       "provenance_record_hash": prov_hash})
+        telemetry.record_cycle_completed(key_row["id"], f.path)
     balance = billing.balance_info(billing.verify_key(x_api_key))
     return {
         "fixed": fixed,
