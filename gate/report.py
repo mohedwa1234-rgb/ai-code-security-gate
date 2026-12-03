@@ -56,7 +56,7 @@ def to_sarif(report: dict) -> dict:
         "version": "2.1.0",
         "runs": [{
             "tool": {"driver": {"name": "AI Code Security Gate", "version": "0.1.0",
-                     "informationUri": "https://github.com/mohedwa1234-rgb/ai-content-agency",
+                     "informationUri": "https://github.com/mohedwa1234-rgb/ai-code-security-gate",
                      "rules": []}},
             "results": results,
         }],

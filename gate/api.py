@@ -44,7 +44,7 @@ async function scan(){
   document.getElementById('out').textContent = JSON.stringify(d,null,2);
 }
 </script>
-<p><a href="/health">health</a> · <a href="https://github.com/mohedwa1234-rgb/ai-code-security-gate">المستودع على GitHub</a> ·
+<p><a href="/health">health</a> ·
 API: <code>POST /scan</code> بـ <code>{files: [{path, content}]}</code></p>
 </body></html>"""
 
