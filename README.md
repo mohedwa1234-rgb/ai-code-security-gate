@@ -64,6 +64,20 @@ curl -X POST localhost:8000/scan -H 'Content-Type: application/json' \
   -d '{"files": [{"path": "app.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
 ```
 
+### Webhook للـ PR — `POST /webhook/github` (جديد)
+
+نقطة اعتراض الـ PR: المتصل يجلب ملفات الـ PR ويرسلها هنا، والبوابة ترد بالحكم وبتعليق Markdown جاهز للنشر على الـ PR، وبـ `should_block` التي تمنع الدمج عند FAIL.
+
+```bash
+curl -X POST localhost:8000/webhook/github -H 'Content-Type: application/json' \
+  -d '{"repository": "owner/repo", "pull_number": 12,
+       "files": [{"path": "app.py", "content": "API_KEY = \"sk-live-1234567890abcdef\""}]}'
+# -> {"verdict": "FAIL", "should_block": true, "comment_markdown": "## 🛡️ AI Code Security Gate\n\n**الحكم: 🚫 FAIL ...", ...}
+```
+
+الخدمة الحية على Render: `https://ai-code-security-gate.onrender.com` — نفس الـ API، مع صفحة فحص ثنائية اللغة (عربي افتراضياً، وزر English للتبديل).
+```
+
 أكواد الخروج: `0 = PASS`، `1 = FAIL`، `2 = WARN` — ليفهمها GitHub Action والـ Hook.
 
 ## التكامل مع GitHub — سطران للعميل

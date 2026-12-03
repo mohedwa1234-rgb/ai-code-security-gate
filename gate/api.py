@@ -2,6 +2,9 @@
 GET  /        -> صفحة فحص تفاعلية ثنائية اللغة (عربي / English) مع زر تبديل لغة
 GET  /health
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
+POST /webhook/github  {repository, pull_number, files: [{path, content}]}
+  -> {verdict, should_block, comment_markdown} — نقطة اعتراض الـ PR: المتصل
+  يجلب ملفات الـ PR ويرسلها هنا، والبوابة ترد بالحكم وبتعليق جاهز للنشر على الـ PR.
 تشغيل: uvicorn gate.api:app --port 8000
 هذه هي نواة خادم MCP لاحقاً: نفس المحرك، واجهة مختلفة.
 """
@@ -9,7 +12,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from . import detectors
+from . import detectors, report
 from .policy import load_policy, decide
 
 app = FastAPI(title="AI Code Security Gate", version="0.1.0")
@@ -84,7 +87,8 @@ async function scan(){
 applyLang();
 </script>
 <p><a href="/health">health</a> ·
-API: <code>POST /scan</code> <span id="apiWith">بـ</span> <code>{files: [{path, content}]}</code></p>
+API: <code>POST /scan</code> <span id="apiWith">بـ</span> <code>{files: [{path, content}]}</code><br>
+Webhook: <code>POST /webhook/github</code> — PR verdict + comment</p>
 </body></html>"""
 
 class FileIn(BaseModel):
@@ -115,3 +119,48 @@ def scan_code(payload: ScanIn):
     return {"verdict": decision["verdict"], "counts": decision["counts"],
             "secrets": decision["secrets"], "reasons": decision["reasons"],
             "findings": findings, "files_scanned": len(payload.files)}
+
+class GitHubWebhookIn(BaseModel):
+    repository: str | None = None
+    pull_number: int | None = None
+    action: str | None = None
+    files: list[FileIn] = []
+    policy: dict | None = None
+
+@app.post("/webhook/github")
+def github_webhook(payload: GitHubWebhookIn):
+    """GitHub PR webhook — الـ API اللي ما كان موجود قبل.
+    المتصل (GitHub Action أو خدمة وسيطة) يجلب ملفات الـ PR ويرسلها هنا،
+    والبوابة ترد بالحكم وبتعليق Markdown جاهز للنشر على الـ PR،
+    وبـ should_block التي تمنع الدمج عند FAIL.
+    يقبل أيضاً شكل حدث GitHub الخام: {action, pull_request: {number},
+    repository: {full_name}} مع files.
+    """
+    findings = []
+    for f in payload.files:
+        findings.extend(detectors.scan_text(f.path, f.content))
+    policy = load_policy()
+    if payload.policy:
+        policy.update({k: v for k, v in payload.policy.items() if k in policy})
+    decision = decide(findings, policy)
+    verdict = decision["verdict"]
+    scan_report = {
+        "target": payload.repository or "pull-request",
+        "files_scanned": len(payload.files),
+        "engines": ["builtin"],
+        "findings": findings,
+        "decision": decision,
+        "policy": {k: v for k, v in policy.items() if not k.startswith("_")},
+    }
+    return {
+        "verdict": verdict,
+        "should_block": verdict == "FAIL",
+        "counts": decision["counts"],
+        "secrets": decision["secrets"],
+        "reasons": decision["reasons"],
+        "findings": findings,
+        "files_scanned": len(payload.files),
+        "repository": payload.repository,
+        "pull_number": payload.pull_number,
+        "comment_markdown": report.to_markdown(scan_report),
+    }
