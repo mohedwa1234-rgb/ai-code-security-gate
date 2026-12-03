@@ -91,6 +91,24 @@ def greet(name):
 <h2 data-i18n="dashTitle">مركز القيادة — لوحة تحكم الإدارة</h2>
 <p data-i18n="dashText">تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتح صفحة /dashboard والصق مفتاحك — كل مفتاح يرى بياناته هو فقط.</p>
 
+<h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
+<p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
+<div id="buySoon" style="display:none"><p data-i18n="buySoon">الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.</p></div>
+<div id="buyForm">
+<div class="api-box"><div class="row"><code id="payTo">__WALLET__</code>
+<button class="copy" onclick="copyText(document.getElementById('payTo').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
+<input id="buyTx" data-i18n-ph="buyTxPh" placeholder="رقم العملية (tx hash) — 0x…" style="width:100%;box-sizing:border-box;padding:10px;font-family:monospace;direction:ltr;text-align:left">
+<input id="buyName" data-i18n-ph="buyNamePh" placeholder="اسمك (اختياري)" style="width:100%;box-sizing:border-box;padding:10px;margin-top:8px">
+<br><br><button id="buyBtn" onclick="buyKey()" data-i18n="buyBtn">احصل على مفتاحي</button>
+<p id="buyMsg"></p>
+<div id="buyResult" style="display:none">
+<p data-i18n="buyKeyTitle">مفتاحك — احفظه الآن، لن يظهر مجدداً:</p>
+<div class="api-box"><div class="row"><code id="buyKey"></code>
+<button class="copy" onclick="copyText(document.getElementById('buyKey').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
+<p id="buyBalance"></p>
+</div>
+</div>
+
 <p data-i18n="apiNote">النتيجة تكون: <code>verdict</code> بقيمة PASS أو WARN أو FAIL، و <code>should_block</code> بقيمة true عند FAIL، مع <code>comment_markdown</code> جاهز للنشر على الـ PR.</p>
 <script>
 const I18N = {
@@ -116,6 +134,18 @@ const I18N = {
     shieldText: 'قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.',
     dashTitle: 'مركز القيادة — لوحة تحكم الإدارة',
     dashText: 'تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: GET /dashboard?key=sk-gate-... — كل مفتاح يرى بياناته هو فقط.',
+    buyTitle: 'اشترِ مفتاحك — ادفع واحصل عليه فوراً',
+    buyText: 'لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.',
+    buySoon: 'الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.',
+    buyTxPh: 'رقم العملية (tx hash) — 0x…',
+    buyNamePh: 'اسمك (اختياري)',
+    buyBtn: 'احصل على مفتاحي',
+    buyNeedTx: 'الصق رقم العملية أولاً.',
+    buyWorking: 'جارٍ التحقق من الدفع…',
+    buyError: 'تعذّر التحقق من الدفع — تأكد من رقم العملية وحاول مجدداً.',
+    buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
+    buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
+    copyAddr: 'نسخ العنوان',
     copy: 'نسخ الرابط',
     copyExample: 'نسخ المثال',
     copied: 'تم النسخ ✓'
@@ -142,6 +172,18 @@ const I18N = {
     shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
     dashTitle: 'Command Center — management dashboard',
     dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open the /dashboard page and paste your key — each key sees only its own data.',
+    buyTitle: 'Buy your key — pay and get it instantly',
+    buyText: 'No key yet? Three steps: send USDC on Base to the address below (minimum $1), paste the transaction hash here, and get your key and balance instantly — no waiting, no messaging anyone.',
+    buySoon: 'Self-service buying opens soon — payments are not enabled on this service yet.',
+    buyTxPh: 'Transaction hash (tx hash) — 0x…',
+    buyNamePh: 'Your name (optional)',
+    buyBtn: 'Get my key',
+    buyNeedTx: 'Paste the transaction hash first.',
+    buyWorking: 'Verifying your payment…',
+    buyError: 'Could not verify the payment — check the transaction hash and try again.',
+    buyKeyTitle: 'Your key — save it now, it will not be shown again:',
+    buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
+    copyAddr: 'Copy address',
     copy: 'Copy link',
     copyExample: 'Copy example',
     copied: 'Copied ✓'
@@ -156,6 +198,10 @@ function applyLang(){
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const k = el.getAttribute('data-i18n');
     if (t[k] !== undefined) el.innerHTML = t[k];
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+    const k = el.getAttribute('data-i18n-ph');
+    if (t[k] !== undefined) el.placeholder = t[k];
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
   document.getElementById('apiWith').textContent = t.apiWith;
@@ -184,6 +230,40 @@ function fallbackCopy(text, done){
   document.body.removeChild(ta);
 }
 function copyExample(id, btn){ copyText(document.getElementById(id).textContent, btn); }
+function fillWallet(){
+  const payTo = document.getElementById('payTo');
+  if (!payTo) return;
+  if (!payTo.textContent.trim()) {
+    document.getElementById('buyForm').style.display = 'none';
+    document.getElementById('buySoon').style.display = 'block';
+  }
+}
+async function buyKey(){
+  const tx = document.getElementById('buyTx').value.trim();
+  const name = document.getElementById('buyName').value.trim();
+  const msg = document.getElementById('buyMsg');
+  const res = document.getElementById('buyResult');
+  res.style.display = 'none';
+  msg.textContent = '';
+  if (!tx) { msg.textContent = I18N[lang].buyNeedTx; return; }
+  msg.textContent = I18N[lang].buyWorking;
+  try {
+    const r = await fetch('/billing/buy', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({tx_hash: tx, name: name || undefined})});
+    const d = await r.json();
+    if (!r.ok) {
+      const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].buyError;
+      msg.textContent = typeof err === 'string' ? err : I18N[lang].buyError;
+      return;
+    }
+    document.getElementById('buyKey').textContent = d.api_key;
+    document.getElementById('buyBalance').textContent = I18N[lang].buyBalance
+      .replace('{usd}', d.balance_usd).replace('{cents}', d.balance_cents)
+      .replace('{free}', d.free_scans_left);
+    msg.textContent = '';
+    res.style.display = 'block';
+  } catch (e) { msg.textContent = I18N[lang].buyError; }
+}
 async function scan(){
   const code = document.getElementById('code').value;
   const r = await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -194,6 +274,7 @@ async function scan(){
   document.getElementById('out').textContent = JSON.stringify(d,null,2);
 }
 fillOrigin();
+fillWallet();
 applyLang();
 </script>
 <p><a href="/health">health</a> ·
@@ -210,7 +291,9 @@ class ScanIn(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return LANDING
+    # عنوان محفظة الاستلام يُحقن وقت العرض (فارغاً إن لم تُضبط) —
+    # قسم الشراء في الصفحة يخفي النموذج ويُظهر ملاحظة «يفتح قريباً» عندها.
+    return LANDING.replace("__WALLET__", billing.receiving_wallet())
 
 @app.get("/health")
 def health():
@@ -780,6 +863,36 @@ def topup(payload: TopupIn):
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
     return result
+
+
+class BuyIn(BaseModel):
+    tx_hash: str
+    name: str | None = None
+
+@app.post("/billing/buy")
+def buy_key(payload: BuyIn):
+    """اشترِ مفتاحاً بالدفع — بدون مفتاح مسبق وبدون رمز أدمن: أرسل USDC
+    على Base إلى محفظة المالك أولاً، ثم أرسل هنا {tx_hash, name?} —
+    نتحقق من التحويل على السلسلة وننشئ لك مفتاحاً مشحوناً فوراً.
+    الدفع نفسه هو البوابة. المفتاح الكامل يظهر مرة واحدة في الرد."""
+    if not billing.receiving_wallet():
+        raise HTTPException(
+            status_code=503,
+            detail="buying is not available yet: receiving wallet is not configured")
+    tx = (payload.tx_hash or "").strip()
+    if not (tx.startswith("0x") and len(tx) == 66):
+        raise HTTPException(status_code=400, detail="invalid tx_hash format")
+    result = billing.apply_purchase(tx, payload.name)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error"))
+    return {"api_key": result["api_key"], "key_id": result["key_id"],
+            "name": result["name"], "amount_cents": result["amount_cents"],
+            "credited_cents": result["credited_cents"],
+            "balance_cents": result["balance_cents"],
+            "balance_usd": result["balance_usd"],
+            "free_scans_left": result["free_scans_left"],
+            "price_cents": result["price_cents"],
+            "warning": "Save this key now — it will not be shown again."}
 
 
 # ---- MCP over HTTP on the same service: الوكلاء يتصلون بـ /mcp ----

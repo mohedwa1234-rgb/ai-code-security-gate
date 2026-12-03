@@ -7,6 +7,9 @@
 
 التدفق:
   1. المالك ينشئ مفتاح API للعميل (CLI أو POST /billing/key بمفتاح الأدمن).
+     أو يشتري العميل مفتاحه ذاتياً: يرسل USDC ثم يستدعي POST /billing/buy
+     مع {tx_hash} — نتحقق من التحويل وننشئ له مفتاحاً مشحوناً فوراً
+     (نفس المعاملة لا تُحتسب مرتين — لا لشحنة ولا لشراء).
   2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (RECEIVING_WALLET).
   3. العميل يستدعي POST /billing/topup مع {api_key, tx_hash} — نتحقق من
      التحويل على السلسلة عبر RPC عام، ونضيف الرصيد.
@@ -257,7 +260,9 @@ def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> di
             "wallet_configured": bool(wallet),
             "min_topup_cents": MIN_TOPUP_CENTS,
             "how_to_topup": ("Send USDC on Base to the pay_to address, then call "
-                             "POST /billing/topup with {api_key, tx_hash}."),
+                             "POST /billing/topup with {api_key, tx_hash}. "
+                             "No key yet? Pay first, then POST /billing/buy with "
+                             "{tx_hash} to get a key automatically."),
             "topup_endpoint": "/billing/topup",
         },
     }
@@ -340,3 +345,32 @@ def apply_topup(key_id: int, tx_hash: str) -> dict:
     info["ok"] = True
     info["credited_cents"] = amount
     return info
+
+
+def apply_purchase(tx_hash: str, name: str | None = None) -> dict:
+    """اشترِ مفتاحاً جديداً بالدفع: تحقق من التحويل على السلسلة، أنشئ
+    مفتاحاً، واشحنه بالمبلغ — ويرجع المفتاح الكامل مرة واحدة.
+    نفس المعاملة لا تُحتسب مرتين أبداً: جدول topups مشترك مع
+    apply_topup، فمعاملة واحدة لا يمكن أن تموّل شحنة وشراءً معاً."""
+    tx_hash = (tx_hash or "").strip().lower()
+    with _connect() as conn:
+        used = _execute(conn, "SELECT 1 FROM topups WHERE tx_hash = ?",
+                        (tx_hash,)).fetchone()
+        if used:
+            return {"ok": False, "error": "this transaction was already credited"}
+    result = verify_usdc_topup(tx_hash)
+    if not result.get("ok"):
+        return result
+    amount = result["amount_cents"]
+    if amount < MIN_TOPUP_CENTS:
+        return {"ok": False,
+                "error": f"top-up below minimum ({MIN_TOPUP_CENTS} cents = "
+                         f"${MIN_TOPUP_CENTS / 100:.2f})"}
+    buyer = (name or "").strip() or "buyer"
+    key, key_id = create_key(buyer)
+    with _connect() as conn:
+        _execute(conn, "INSERT INTO topups (tx_hash, key_id, amount_cents, created_at) "
+                       "VALUES (?, ?, ?, ?)", (tx_hash, key_id, amount, _now()))
+    info = credit(key_id, amount)
+    return {"ok": True, "api_key": key, "key_id": key_id, "name": buyer,
+            "amount_cents": amount, "credited_cents": amount, **info}

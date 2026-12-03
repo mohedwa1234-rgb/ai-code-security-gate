@@ -115,6 +115,8 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 1. المالك ينشئ له مفتاحاً: `python -m gate.cli key create --name acme` — أو `POST /billing/key` مع `X-Admin-Token` (يساوي `ADMIN_TOKEN`).
 2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (`RECEIVING_WALLET`).
 3. العميل يستدعي `POST /billing/topup` مع `{api_key, tx_hash}` — نتحقق من التحويل على السلسلة ونضيف الرصيد (الحد الأدنى للشحن $1، ونفس المعاملة لا تُحتسب مرتين).
+
+**شراء ذاتي — بدون مفتاح مسبق وبدون انتظار:** العميل يرسل USDC أولاً، ثم يستدعي `POST /billing/buy` مع `{tx_hash, name?}` — نتحقق من التحويل على السلسلة وننشئ له مفتاحاً مشحوناً فوراً، ويظهر المفتاح الكامل **مرة واحدة** في الرد (احفظه — لن يظهر مجدداً). أو يستخدم نموذج الشراء في صفحة الهبوط مباشرة (العنوان معروض فيها مع زر نسخ). الحد الأدنى للشراء $1، ونفس المعاملة لا تُحتسب مرتين — ولا يمكن لمعاملة واحدة أن تموّل شحنة وشراءً معاً.
 4. كل فحص بعد المجاني يخصم 5 سنت — عبر `POST /scan` مع ترويسة `X-API-Key`، أو عبر أداة MCP `scan_code` مع معامل `api_key` (أو متغير `GATE_API_KEY`).
 
 عند نفاد الرصيد: الـ API يرجع `402` والـ MCP ترجع نصاً فيه تعليمات الدفع (الشبكة، العقد، عنوان المحفظة، ونقطة الشحن). وبدون مفتاح يبقى `/scan` تجربة مجانية كما في صفحة الهبوط.
@@ -134,6 +136,12 @@ curl -X POST localhost:8000/scan -H 'X-API-Key: sk-gate-...' \
 # شحن الرصيد بعد إرسال USDC
 curl -X POST localhost:8000/billing/topup -H 'Content-Type: application/json' \
   -d '{"api_key": "sk-gate-...", "tx_hash": "0x..."}'
+
+# شراء ذاتي: مفتاح جديد مشحون بعد إرسال USDC (بدون مفتاح مسبق)
+curl -X POST localhost:8000/billing/buy -H 'Content-Type: application/json' \
+  -d '{"tx_hash": "0x...", "name": "acme"}'
+# -> {"api_key": "sk-gate-...", "balance_cents": 200, "balance_usd": 2.0,
+#     "free_scans_left": 20, "warning": "Save this key now — ..."}
 ```
 
 متغيرات البيئة: `RECEIVING_WALLET` (عنوان استلام USDC على Base — إلزامي لاستقبال الدفع)، `ADMIN_TOKEN` (لإنشاء المفاتيح عبر الـ API)، `PRICE_PER_SCAN_CENTS` (افتراضي 5)، `FREE_SCANS_PER_KEY` (افتراضي 20)، `MIN_TOPUP_CENTS` (افتراضي 100)، `BILLING_DB` (مسار قاعدة SQLite).
