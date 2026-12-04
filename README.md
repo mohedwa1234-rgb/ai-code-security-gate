@@ -234,7 +234,7 @@ curl -X POST localhost:8000/affiliate/payout -H 'X-Admin-Token: $ADMIN_TOKEN' \
 
 ## النشر على أسواق الـ API — عبر الوكيل (Proxy Secret)
 
-نقاط الفحص (`/scan` و`/scan/batch` و`/scan/batch/fix` و`/scan/mcp`) تقبل أيضاً طلبات أسواق الـ API الوكيلة: إذا حمل الطلب سراً مشتركاً صحيحاً — ترويسة `X-RapidAPI-Proxy-Secret` مطابقة لمتغير `RAPIDAPI_PROXY_SECRET`، أو ترويسة `X-Origin-Key` مطابقة لمتغير `ZYLA_ORIGIN_SECRET` — يُقبل بلا مفتاح بوابة وبلا خصم من الرصيد، لأن السوق نفسها تحاسب المشترك (حصة الخطة والتجاوز) وتدفع لنا حصتنا (RapidAPI ‏75%، Zyla ‏80%). بلا قيمة في البيئة، لا يُقبل أي طلب موكَّل. اضبط السر نفسه في إعدادات الـ API على السوق (Proxy Secret / Access Control) وفي متغيرات بيئة Render.
+نقاط الفحص (`/scan` و`/scan/batch` و`/scan/batch/fix` و`/scan/mcp`) تقبل أيضاً طلبات أسواق الـ API الوكيلة: إذا حمل الطلب سراً مشتركاً صحيحاً — ترويسة `X-RapidAPI-Proxy-Secret` مطابقة لمتغير `RAPIDAPI_PROXY_SECRET`، أو ترويسة `X-Origin-Key` مطابقة لمتغير `ZYLA_ORIGIN_SECRET` — يُقبل بلا مفتاح بوابة وبلا خصم من الرصيد، لأن السوق نفسها تحاسب المشترك (حصة الخطة والتجاوز) وتدفع لنا حصتنا (RapidAPI ‏75%، Zyla ‏80%). بلا قيمة في البيئة، لا يُقبل أي طلب موكَّل. اضبط السر نفسه في إعدادات الـ API على السوق (Proxy Secret / Access Control) وفي متغيرات بيئة Render. **أسرار RapidAPI متعددة:** RapidAPI يولّد سراً فريداً للقراءة فقط لكل API ولا يقبل سراً مخصصاً، فإذا نشرت عدة APIs منفصلة ضع كل أسرارها في متغير `RAPIDAPI_PROXY_SECRETS` مفصولة بفواصل (مثال للصيغة فقط، وليس قيمة حقيقية: `secret-one,secret-two,secret-three`)؛ تُقبل هذه الأسرار كلها إضافة إلى السر المفرد في `RAPIDAPI_PROXY_SECRET` إن وُجد، وتُحذف الفراغات حول كل عنصر وتُتجاهل العناصر الفارغة. Zyla تبقى بسر واحد (`ZYLA_ORIGIN_SECRET`) لأنها قائمة واحدة.
 
 ## الفحص الجماعي وقائمة العزل والإصلاح التلقائي
 

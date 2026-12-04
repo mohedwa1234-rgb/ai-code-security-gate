@@ -78,23 +78,41 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 # الطلبات الحاملة لسر صحيح لا تحتاج مفتاح بوابة ولا يُخصم منها رصيد، لأن
 # السوق نفسها تحاسب المشترك (حصة/تجاوز حسب الخطة) وتدفع لنا حصتنا
 # (RapidAPI ‏75%، Zyla ‏80%). سر غير مضبوط في البيئة لا يقبل أي طلب أبداً.
+# RapidAPI يولّد سراً فريداً للقراءة فقط لكل API ولا يقبل سراً مخصصاً،
+# فكل API منفصل له سره الخاص: ضعها كلها في RAPIDAPI_PROXY_SECRETS
+# مفصولة بفواصل، وتُقبل مع السر المفرد في RAPIDAPI_PROXY_SECRET.
 RAPIDAPI_PROXY_SECRET = os.environ.get("RAPIDAPI_PROXY_SECRET", "").strip()
+RAPIDAPI_PROXY_SECRETS = os.environ.get("RAPIDAPI_PROXY_SECRETS", "")
 ZYLA_ORIGIN_SECRET = os.environ.get("ZYLA_ORIGIN_SECRET", "").strip()
+
+
+def _rapidapi_proxy_secrets() -> list[str]:
+    """كل أسرار RapidAPI المقبولة: السر المفرد + القائمة المفصولة
+    بفواصل (تُحذف الفراغات وتُتجاهل العناصر الفارغة). تُقرأ من
+    متغيرات الوحدة عند كل استدعاء حتى يسهل اختبارها."""
+    secrets: list[str] = []
+    if RAPIDAPI_PROXY_SECRET:
+        secrets.append(RAPIDAPI_PROXY_SECRET)
+    for part in RAPIDAPI_PROXY_SECRETS.split(","):
+        part = part.strip()
+        if part:
+            secrets.append(part)
+    return secrets
 
 
 def _marketplace_via(request: Request) -> str | None:
     """اسم السوق التي جاء منها الطلب الموكَّل (rapidapi/zyla)، أو None.
-    المقارنة بزمن ثابت؛ سر فارغ لا يقبل شيئاً أبداً. تُقرأ الأسرار من
-    متغيرات الوحدة عند كل استدعاء حتى يسهل اختبارها."""
-    for name, header, secret in (
-        ("rapidapi", "X-RapidAPI-Proxy-Secret", RAPIDAPI_PROXY_SECRET),
-        ("zyla", "X-Origin-Key", ZYLA_ORIGIN_SECRET),
-    ):
-        if not secret:
-            continue
-        given = request.headers.get(header, "")
-        if given and hmac.compare_digest(given, secret):
-            return name
+    المقارنة بزمن ثابت لكل سر؛ سر فارغ لا يقبل شيئاً أبداً. RapidAPI
+    يقبل أي سر من القائمة (لكل API سره الفريد)؛ Zyla سر واحد فقط."""
+    given = request.headers.get("X-RapidAPI-Proxy-Secret", "")
+    if given:
+        for secret in _rapidapi_proxy_secrets():
+            if hmac.compare_digest(given, secret):
+                return "rapidapi"
+    zyla_given = request.headers.get("X-Origin-Key", "")
+    if ZYLA_ORIGIN_SECRET and zyla_given and \
+            hmac.compare_digest(zyla_given, ZYLA_ORIGIN_SECRET):
+        return "zyla"
     return None
 
 
