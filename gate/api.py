@@ -33,6 +33,7 @@ POST /affiliate/payout  (X-Admin-Token) {code, amount_cents, tx_hash}
 """
 from __future__ import annotations
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -58,6 +59,22 @@ app = FastAPI(title="AI Code Security Gate", version="0.1.0",
 app.include_router(dashboard.router)
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
+
+# سر مشترك يرسله وكيل RapidAPI في ترويسة X-RapidAPI-Proxy-Secret مع كل
+# طلب موكَّل. الطلبات الحاملة له لا تحتاج مفتاح بوابة ولا يُخصم منها رصيد،
+# لأن RapidAPI نفسها تحاسب المشترك (حصة/تجاوز حسب الخطة) وتدفع لنا 75%.
+# بلا قيمة في البيئة، لا يُقبل أي طلب موكَّل.
+RAPIDAPI_PROXY_SECRET = os.environ.get("RAPIDAPI_PROXY_SECRET", "").strip()
+
+
+def _is_rapidapi_proxy(request: Request) -> bool:
+    """True when the call came through RapidAPI's proxy with the shared
+    secret. Uses a constant-time comparison; a missing/empty env secret
+    never authenticates anything."""
+    if not RAPIDAPI_PROXY_SECRET:
+        return False
+    given = request.headers.get("X-RapidAPI-Proxy-Secret", "")
+    return bool(given) and hmac.compare_digest(given, RAPIDAPI_PROXY_SECRET)
 
 LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -364,19 +381,24 @@ def health(request: Request):
     return {"status": "ok", "service": "ai-code-security-gate", "version": "0.1.0"}
 
 @app.post("/scan")
-def scan_code(payload: ScanIn,
+def scan_code(payload: ScanIn, request: Request,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """فحص فوري — يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية).
     يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح، وعند نفاد الرصيد
-    يرجع 402 مع تعليمات الدفع بـ USDC على Base."""
-    row = _require_key(x_api_key)
-    try:
-        billing_info = billing.charge(row["id"], endpoint="scan")
-    except billing.InsufficientBalance as e:
-        raise HTTPException(
-            status_code=402,
-            detail=billing.payment_instructions(e.balance_cents,
-                                                e.free_scans_left))
+    يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات وكيل RapidAPI
+    (سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم — RapidAPI تحاسبها."""
+    if _is_rapidapi_proxy(request):
+        billing_info = {"via": "rapidapi", "charged_cents": 0,
+                        "note": "billed by RapidAPI"}
+    else:
+        row = _require_key(x_api_key)
+        try:
+            billing_info = billing.charge(row["id"], endpoint="scan")
+        except billing.InsufficientBalance as e:
+            raise HTTPException(
+                status_code=402,
+                detail=billing.payment_instructions(e.balance_cents,
+                                                    e.free_scans_left))
     findings = []
     for f in payload.files:
         findings.extend(_scan_text(f.path, f.content))
@@ -537,7 +559,7 @@ class BatchIn(BaseModel):
 
 
 @app.post("/scan/batch")
-def scan_batch(payload: BatchIn,
+def scan_batch(payload: BatchIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """فحص جماعي تلقائي حتى 100 ملف — يتطلب X-API-Key صالحاً (بدونه 401؛
     لا تجربة مجانية). PASS → الناجون، WARN/FAIL → العزل (ظاهر دائماً مع
@@ -559,36 +581,41 @@ def scan_batch(payload: BatchIn,
         else:
             to_scan.append(f)
 
-    key_row = _require_key(x_api_key)
-    # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
-    free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
-    payable = max(0, len(to_scan) - free_left)
-    required = payable * billing.PRICE_PER_SCAN_CENTS
-    if key_row["balance_cents"] < required:
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_balance",
-            "message": ("Batch not scanned: balance cannot cover the whole batch. "
-                        "Top up USDC to continue."),
-            "required_cents": required,
-            "available_cents": key_row["balance_cents"],
-            "free_scans_left": free_left,
-            "files_to_scan": len(to_scan),
-            "price_cents": billing.PRICE_PER_SCAN_CENTS,
-            "pay": billing.payment_instructions(
-                key_row["balance_cents"], free_left)["pay"],
-        })
+    via_proxy = _is_rapidapi_proxy(request)
+    if via_proxy:
+        key_row = None
+    else:
+        key_row = _require_key(x_api_key)
+        # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
+        free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
+        payable = max(0, len(to_scan) - free_left)
+        required = payable * billing.PRICE_PER_SCAN_CENTS
+        if key_row["balance_cents"] < required:
+            raise HTTPException(status_code=402, detail={
+                "error": "insufficient_balance",
+                "message": ("Batch not scanned: balance cannot cover the whole batch. "
+                            "Top up USDC to continue."),
+                "required_cents": required,
+                "available_cents": key_row["balance_cents"],
+                "free_scans_left": free_left,
+                "files_to_scan": len(to_scan),
+                "price_cents": billing.PRICE_PER_SCAN_CENTS,
+                "pay": billing.payment_instructions(
+                    key_row["balance_cents"], free_left)["pay"],
+            })
 
     survivors, quarantine = [], []
     charged_total = 0
     for f in to_scan:
-        try:
-            info = billing.charge(key_row["id"], endpoint="scan/batch")
-        except billing.InsufficientBalance as e:
-            raise HTTPException(
-                status_code=402,
-                detail=billing.payment_instructions(e.balance_cents,
-                                                    e.free_scans_left))
-        charged_total += info["charged_cents"]
+        if not via_proxy:
+            try:
+                info = billing.charge(key_row["id"], endpoint="scan/batch")
+            except billing.InsufficientBalance as e:
+                raise HTTPException(
+                    status_code=402,
+                    detail=billing.payment_instructions(e.balance_cents,
+                                                        e.free_scans_left))
+            charged_total += info["charged_cents"]
         verdict, findings = _scan_one(f.path, f.content, policy)
         if verdict == "PASS":
             survivors.append({"path": f.path, "verdict": verdict})
@@ -597,8 +624,9 @@ def scan_batch(payload: BatchIn,
                                "findings": findings,
                                "fix_price_cents": fixer.CYCLE_PRICE_CENTS})
 
-    telemetry.record_batch_scan(key_row["id"], len(to_scan),
-                                len(survivors), quarantine)
+    if not via_proxy:
+        telemetry.record_batch_scan(key_row["id"], len(to_scan),
+                                    len(survivors), quarantine)
 
     fix_offer = {
         "price_per_file_cents": fixer.CYCLE_PRICE_CENTS,
@@ -627,10 +655,14 @@ def scan_batch(payload: BatchIn,
             len(payload.files), len(to_scan), len(survivors), len(quarantine),
             skipped, survivors, quarantine, fix_offer),
     }
-    fresh = billing.verify_key(x_api_key)
-    info = billing.balance_info(fresh)
-    info["charged_cents"] = charged_total
-    result["billing"] = info
+    if via_proxy:
+        result["billing"] = {"via": "rapidapi", "charged_cents": charged_total,
+                             "note": "billed by RapidAPI"}
+    else:
+        fresh = billing.verify_key(x_api_key)
+        info = billing.balance_info(fresh)
+        info["charged_cents"] = charged_total
+        result["billing"] = info
     return result
 
 
@@ -646,7 +678,7 @@ class BatchFixIn(BaseModel):
 
 
 @app.post("/scan/batch/fix")
-def fix_batch(payload: BatchFixIn,
+def fix_batch(payload: BatchFixIn, request: Request,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """دورة أمان مكتملة للملفات المعزولة (25 سنت لكل ملف يكمل الدورة فقط).
     الدورة = إصلاح بالذكاء الاصطناعي (Gemini) + إعادة فحص كاملة بالمحرك
@@ -655,7 +687,8 @@ def fix_batch(payload: BatchFixIn,
     بلا confirm=true يرجع عرض السعر فقط دون خصم أو إصلاح. مع confirm=true:
     يُخصم 25 سنت فقط عما يكمل الدورة كاملة — ما يفشل في أي خطوة يبقى في
     العزل مجاناً."""
-    key_row = _require_key(x_api_key)
+    via_proxy = _is_rapidapi_proxy(request)
+    key_row = None if via_proxy else _require_key(x_api_key)
     price = fixer.CYCLE_PRICE_CENTS
     n = len(payload.files)
     if not payload.confirm:
@@ -698,19 +731,20 @@ def fix_batch(payload: BatchFixIn,
             status_code=503,
             detail="auto-fix unavailable: GEMINI_API_KEY is not configured on the server")
     required = n * price
-    fresh = billing.verify_key(x_api_key)
-    if fresh["balance_cents"] < required:
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_balance",
-            "message": "Fix not started: balance cannot cover the maximum cycle cost. "
-                       "You are charged only for files that complete the full assurance "
-                       "cycle, but the full amount must be available upfront.",
-            "required_cents": required,
-            "available_cents": fresh["balance_cents"],
-            "price_per_file_cents": price,
-            "file_count": n,
-            "pay": billing.payment_instructions(fresh["balance_cents"], 0)["pay"],
-        })
+    if not via_proxy:
+        fresh = billing.verify_key(x_api_key)
+        if fresh["balance_cents"] < required:
+            raise HTTPException(status_code=402, detail={
+                "error": "insufficient_balance",
+                "message": "Fix not started: balance cannot cover the maximum cycle cost. "
+                           "You are charged only for files that complete the full assurance "
+                           "cycle, but the full amount must be available upfront.",
+                "required_cents": required,
+                "available_cents": fresh["balance_cents"],
+                "price_per_file_cents": price,
+                "file_count": n,
+                "pay": billing.payment_instructions(fresh["balance_cents"], 0)["pay"],
+            })
 
     policy = load_policy()
     fixed, still = [], []
@@ -769,19 +803,20 @@ def fix_batch(payload: BatchFixIn,
         # الدورة مكتملة: خصم ثم سجل إثبات (هاش متسلسل، إلحاق فقط)
         sha_before = hashlib.sha256(f.content.encode()).hexdigest()
         sha_after = hashlib.sha256(fixed_content.encode()).hexdigest()
-        try:
-            billing.charge_cents(key_row["id"], price, endpoint="fix")
-        except billing.InsufficientBalance:
-            still.append({"path": f.path, "verdict": "FAIL",
-                          "findings": new_findings,
-                          "note": "charge failed (balance changed during the batch) — "
-                                  "kept in quarantine, no charge"})
-            continue
-        charged_total += price
+        if not via_proxy:
+            try:
+                billing.charge_cents(key_row["id"], price, endpoint="fix")
+            except billing.InsufficientBalance:
+                still.append({"path": f.path, "verdict": "FAIL",
+                              "findings": new_findings,
+                              "note": "charge failed (balance changed during the batch) — "
+                                      "kept in quarantine, no charge"})
+                continue
+            charged_total += price
         files_charged += 1
         try:
             record = provenance.append_record(
-                key_row["id"], f.path, sha_before, sha_after,
+                key_row["id"] if key_row else 0, f.path, sha_before, sha_after,
                 [x.get("rule_id") for x in findings if x.get("rule_id")],
                 detected_by, verified_by, price)
             prov_id, prov_hash = record["id"], record["record_hash"]
@@ -794,8 +829,12 @@ def fix_batch(payload: BatchFixIn,
                       "cycle_price_cents": price,
                       "provenance_record_id": prov_id,
                       "provenance_record_hash": prov_hash})
-        telemetry.record_cycle_completed(key_row["id"], f.path)
-    balance = billing.balance_info(billing.verify_key(x_api_key))
+        if not via_proxy:
+            telemetry.record_cycle_completed(key_row["id"], f.path)
+    if via_proxy:
+        balance = {"balance_cents": 0}
+    else:
+        balance = billing.balance_info(billing.verify_key(x_api_key))
     return {
         "fixed": fixed,
         "still_quarantined": still,
@@ -863,14 +902,16 @@ class McpScanIn(BaseModel):
 
 
 @app.post("/scan/mcp")
-def scan_mcp(payload: McpScanIn,
+def scan_mcp(payload: McpScanIn, request: Request,
              x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """درع MCP: افحص تكوين MCP (mcp.json) قبل أن يتصل وكيلك بأي خادم
     خارجي — تسميم أدوات، استدعاء Shell، أسرار في env، صلاحيات مفرطة.
     يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية). يرجع حكماً
     وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال فقط: لا يستطيع
-    كشف خادم يتحوّل إلى خبيث أثناء التشغيل."""
-    _require_key(x_api_key)
+    كشف خادم يتحوّل إلى خبيث أثناء التشغيل. طلبات وكيل RapidAPI (سر
+    مشترك صحيح) تُقبل بلا مفتاح — RapidAPI تحاسبها."""
+    if not _is_rapidapi_proxy(request):
+        _require_key(x_api_key)
     if isinstance(payload.config, str):
         try:
             config = json.loads(payload.config)

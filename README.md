@@ -187,6 +187,10 @@ curl -X POST localhost:8000/affiliate/payout -H 'X-Admin-Token: $ADMIN_TOKEN' \
   -H 'Content-Type: application/json' -d '{"code": "theo", "amount_cents": 150, "tx_hash": "0x..."}'
 ```
 
+## النشر على RapidAPI — عبر الوكيل (Proxy Secret)
+
+نقاط الفحص (`/scan` و`/scan/batch` و`/scan/batch/fix` و`/scan/mcp`) تقبل أيضاً طلبات وكيل RapidAPI: إذا حمل الطلب ترويسة `X-RapidAPI-Proxy-Secret` مطابقة لقيمة متغير البيئة `RAPIDAPI_PROXY_SECRET`، يُقبل بلا مفتاح بوابة وبلا خصم من الرصيد — لأن RapidAPI نفسها تحاسب المشترك (حصة الخطة والتجاوز بـ 0.05$ لكل طلب) وتدفع لنا 75%. بلا قيمة في البيئة، لا يُقبل أي طلب موكَّل. اضبط السر نفسه في إعدادات الـ API على RapidAPI (Proxy Secret) وفي متغيرات بيئة Render.
+
 ## الفحص الجماعي وقائمة العزل والإصلاح التلقائي
 
 أرسل حتى 100 ملف دفعة واحدة إلى `POST /scan/batch` — تُفحص كلها تلقائياً:
