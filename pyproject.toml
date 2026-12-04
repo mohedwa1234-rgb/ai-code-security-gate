@@ -1,0 +1,6 @@
+[project]
+name = "ai-code-security-gate"
+version = "1.0.0"
+description = "AI Code Security Gate — an MCP server that scans AI-generated code, quarantines risky files, and auto-fixes vulnerabilities before they merge. 5 cents per scan, 30 cents per full fix cycle, USDC on Base."
+keywords = ["mcp", "mcp-server", "ai-code-security", "code-security", "sast", "cursor", "claude", "code-review"]
+requires-python = ">=3.11"

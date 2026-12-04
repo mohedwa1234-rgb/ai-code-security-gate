@@ -1,0 +1,6 @@
+# Smithery manifest — remote MCP server (hosted, streamable HTTP).
+# Smithery's crawler verifies this endpoint with a real MCP initialize
+# handshake. The server is hosted on Render; no local install needed.
+startCommand:
+  type: url
+  url: https://ai-code-security-gate.onrender.com/mcp
