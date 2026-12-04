@@ -16,6 +16,11 @@ POST /scan/batch/fix  {files: [{path, content, findings?}], confirm} ->
   ملف يكمل الدورة فعلاً فقط؛ بلا confirm يرجع عرض السعر فقط دون خصم
 POST /scan/mcp  {name, config} -> فحص تكوين MCP قبل اتصال الوكيل بأي
   خادم خارجي (تسميم أدوات / صلاحيات مفرطة) مع توصية اتصال
+GET  /tools  -> دليل الأدوات التسع العام (بلا مفتاح)
+POST /tools/prompt-gate|memory|escrow|media-check|locks|proof|spend|shadow|brand
+  (+ /tools/budget و /tools/brand-palette مجاناً) -> مجموعة أدوات الوكلاء،
+  كل أداة تتطلب X-API-Key وتُخصم من الرصيد بالسنت (بلا فحوصات مجانية)
+GET  /tools/usage  (X-API-Key) -> سجل استدعاءات الأدوات الخاصة بالمفتاح
 GET  /provenance  (X-API-Key) -> سجلات الإثبات الخاصة بالمفتاح
 GET  /provenance/verify  (X-API-Key) -> التحقق من سلامة سلسلة الإثبات
 POST /webhook/github  {repository, pull_number, files: [{path, content}]}
@@ -43,7 +48,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, telemetry, verify
+from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, telemetry, tools, verify
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -131,6 +136,9 @@ def greet(name):
 <h2 data-i18n="dashTitle">مركز القيادة — لوحة تحكم الإدارة</h2>
 <p data-i18n="dashText">تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتح صفحة /dashboard والصق مفتاحك — كل مفتاح يرى بياناته هو فقط.</p>
 
+<h2 data-i18n="toolsTitle">مجموعة أدوات الوكلاء — 9 أدوات بمفتاحك نفسه</h2>
+<p data-i18n="toolsText">أدوات إضافية للوكلاء على نفس البوابة، تُخصم من رصيد مفتاحك بالسنت (GET /tools للدليل الكامل): <b>بوابة حماية الأوامر</b> 1¢ — تنقية PII وحظر حقن الأوامر؛ <b>الذاكرة المؤسسية</b> 2¢ — حفظ واسترجاع ذاكرة المشروع؛ <b>الضمان والسمعة</b> — عمولة 1% عند التحرير فقط؛ <b>كاشف المحتوى المزيف</b> 5¢ — تحقق C2PA من الصور (EXIF وحده لا يكفي)؛ <b>أقفال السياق</b> 1¢ — قفل مسار ملف بـ TTL؛ <b>إثبات السلوك</b> 2¢ — بصمة SHA-256 مرتبطة بالهاش؛ <b>ضبط الإنفاق</b> 1¢ — ميزانيات لكل وكيل؛ <b>اكتشاف الوكلاء غير المرئيين</b> 10¢ — فحص السجلات بحثاً عن مفاتيح واتصالات مشبوهة؛ <b>حارس العلامة التجارية</b> 2¢ — مطابقة ألوان الصور مع لوحة شركتك.</p>
+
 <h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
 <p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
 <div id="buySoon" style="display:none"><p data-i18n="buySoon">الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.</p></div>
@@ -169,6 +177,8 @@ const I18N = {
     shieldText: 'قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.',
     dashTitle: 'مركز القيادة — لوحة تحكم الإدارة',
     dashText: 'تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: GET /dashboard?key=sk-gate-... — كل مفتاح يرى بياناته هو فقط.',
+    toolsTitle: 'مجموعة أدوات الوكلاء — 9 أدوات بمفتاحك نفسه',
+    toolsText: 'أدوات إضافية للوكلاء على نفس البوابة، تُخصم من رصيد مفتاحك بالسنت (GET /tools للدليل الكامل): <b>بوابة حماية الأوامر</b> 1¢ — تنقية PII وحظر حقن الأوامر؛ <b>الذاكرة المؤسسية</b> 2¢ — حفظ واسترجاع ذاكرة المشروع؛ <b>الضمان والسمعة</b> — عمولة 1% عند التحرير فقط؛ <b>كاشف المحتوى المزيف</b> 5¢ — تحقق C2PA من الصور (EXIF وحده لا يكفي)؛ <b>أقفال السياق</b> 1¢ — قفل مسار ملف بـ TTL؛ <b>إثبات السلوك</b> 2¢ — بصمة SHA-256 مرتبطة بالهاش؛ <b>ضبط الإنفاق</b> 1¢ — ميزانيات لكل وكيل؛ <b>اكتشاف الوكلاء غير المرئيين</b> 10¢ — فحص السجلات بحثاً عن مفاتيح واتصالات مشبوهة؛ <b>حارس العلامة التجارية</b> 2¢ — مطابقة ألوان الصور مع لوحة شركتك.',
     buyTitle: 'اشترِ مفتاحك — ادفع واحصل عليه فوراً',
     buyText: 'لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.',
     buySoon: 'الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.',
@@ -210,6 +220,8 @@ const I18N = {
     shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
     dashTitle: 'Command Center — management dashboard',
     dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open the /dashboard page and paste your key — each key sees only its own data.',
+    toolsTitle: 'Agent Tools Suite — 9 tools on the same key',
+    toolsText: 'Extra tools for agents on the same gate, charged from your key balance in cents (GET /tools for the full catalog): <b>Prompt Security & PII Gate</b> 1¢ — redact PII and block prompt injection; <b>Agent Context Memory</b> 2¢ — store and retrieve project memory; <b>Escrow & Reputation</b> — 1% commission on release only; <b>Media Provenance</b> 5¢ — C2PA check for images (EXIF alone never counts); <b>Context Locks</b> 1¢ — lock a file path with a TTL; <b>Provable Behavior</b> 2¢ — hash-chained SHA-256 proof; <b>Spend Control</b> 1¢ — per-agent budgets; <b>Shadow Discovery</b> 10¢ — scan logs for keys and suspicious calls; <b>Brand Guard</b> 2¢ — match image colors against your palette.',
     buyTitle: 'Buy your key — pay and get it instantly',
     buyText: 'No key yet? Three steps: send USDC on Base to the address below (minimum $1), paste the transaction hash here, and get your key and balance instantly — no waiting, no messaging anyone.',
     buySoon: 'Self-service buying opens soon — payments are not enabled on this service yet.',
@@ -989,6 +1001,340 @@ def verify_provenance(x_api_key: str | None = Header(default=None, alias="X-API-
     لأي سجل يكسر السلسلة ويظهر هنا."""
     row = _require_key(x_api_key)
     return provenance.verify_chain(row["id"])
+
+
+# ---- Agent Tools Suite: تسع أدوات للوكلاء (gate/tools.py) ----
+# كل أداة تتطلب X-API-Key وتُخصم من رصيد المفتاح مباشرة بالسنت — لا
+# تستهلك الفحوصات المجانية العشرين (تلك خاصة بالفحص فقط). بلا مفتاح
+# أو بمفتاح غير صالح 401؛ وبرصيد غير كافٍ 402 مع تعليمات الدفع بـ USDC.
+
+def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
+    """اخصم أداة من الرصيد (مدفوعة دائماً — بلا مجاني) وسجّلها في
+    tool_usage. يرفع 402 عند عدم كفاية الرصيد."""
+    try:
+        info = billing.charge_cents(key_row["id"], price_cents,
+                                    endpoint=f"tools/{tool_name}")
+    except billing.InsufficientBalance as e:
+        detail = billing.payment_instructions(e.balance_cents, e.free_scans_left)
+        detail["price_cents"] = price_cents
+        detail["price_usd"] = price_cents / 100
+        detail["tool"] = tool_name
+        detail["message"] = (f"Insufficient balance for {tool_name} "
+                             f"({price_cents}¢). {detail['message']}")
+        raise HTTPException(status_code=402, detail=detail)
+    tools.record_usage(key_row["key_hash"], tool_name, price_cents)
+    return info
+
+
+@app.get("/tools")
+def list_tools():
+    """دليل الأدوات التسع العام — بلا مفتاح: الأسماء والأسعار والمسارات."""
+    return {"tools": tools.CATALOG, "currency": "USDC on Base",
+            "auth": "X-API-Key required for every tool call",
+            "pricing_note": ("Prices in cents (1¢ = $0.01), charged from the key "
+                             "balance — the 20 free scans do not apply to tools. "
+                             "Escrow has no per-call fee: its 1% release "
+                             "commission IS the price."),
+            "usage_endpoint": "GET /tools/usage"}
+
+
+@app.get("/tools/usage")
+def list_tool_usage(limit: int = Query(default=50, ge=1, le=200),
+                    x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """سجل استدعاءات الأدوات الخاصة بمفتاحك — الأحدث أولاً، بلا رسم."""
+    row = _require_key(x_api_key)
+    rows = tools.list_usage(row["key_hash"], limit=limit)
+    return {"usage": rows, "count": len(rows)}
+
+
+class PromptGateIn(BaseModel):
+    text: str
+
+@app.post("/tools/prompt-gate")
+def tool_prompt_gate(payload: PromptGateIn,
+                     x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """بوابة حماية الأوامر (1¢): تنقية البريد والهاتف والبطاقات والأسرار
+    من النص، وحظر عبارات حقن الأوامر."""
+    if not payload.text.strip():
+        raise HTTPException(status_code=400, detail="text must not be empty")
+    row = _require_key(x_api_key)
+    info = _charge_tool(row, "prompt-gate", tools.PRICE_PROMPT_GATE_CENTS)
+    result = tools.sanitize_prompt(payload.text)
+    result["billing"] = info
+    return result
+
+
+class MemoryIn(BaseModel):
+    project_id: str
+    action: str  # store | retrieve
+    memory_content: str | None = None
+    query: str | None = None
+
+@app.post("/tools/memory")
+def tool_memory(payload: MemoryIn,
+                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """الذاكرة المؤسسية (2¢ لكل عملية): store يحفظ نصاً لمشروع، وretrieve
+    يرجع ذكريات المشروع (فلتر كلمات اختياري عبر query). الذكريات معزولة
+    بين المفاتيح — مفتاح لا يرى ذكريات مفتاح آخر أبداً."""
+    if not payload.project_id.strip():
+        raise HTTPException(status_code=400, detail="project_id must not be empty")
+    if payload.action not in ("store", "retrieve"):
+        raise HTTPException(status_code=400,
+                            detail="action must be 'store' or 'retrieve'")
+    if payload.action == "store" and not (payload.memory_content or "").strip():
+        raise HTTPException(status_code=400,
+                            detail="memory_content is required for store")
+    row = _require_key(x_api_key)
+    info = _charge_tool(row, "memory", tools.PRICE_MEMORY_CENTS)
+    if payload.action == "store":
+        saved = tools.memory_store(row["key_hash"], payload.project_id,
+                                   payload.memory_content)
+        return {"status": "saved", "memory_id": saved["id"],
+                "project_id": payload.project_id, "billing": info}
+    memories = tools.memory_retrieve(row["key_hash"], payload.project_id,
+                                     query=payload.query)
+    return {"memories": memories, "count": len(memories),
+            "project_id": payload.project_id, "billing": info}
+
+
+class EscrowIn(BaseModel):
+    agent_id: str
+    amount_cents: int | None = None
+    action: str  # create | release
+    escrow_id: int | None = None
+
+@app.post("/tools/escrow")
+def tool_escrow(payload: EscrowIn,
+                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """بروتوكول الثقة والسمعة (محاكاة — لا أموال حقيقية): create يقفل
+    مبلغاً (Pending) بلا رسم؛ release يحرّره ويسجّل عمولة 1% على المبلغ
+    المحرر (هي السعر) + نقطة سمعة إيجابية للوكيل. المبالغ بالسنت دائماً."""
+    if not payload.agent_id.strip():
+        raise HTTPException(status_code=400, detail="agent_id must not be empty")
+    if payload.action not in ("create", "release"):
+        raise HTTPException(status_code=400,
+                            detail="action must be 'create' or 'release'")
+    row = _require_key(x_api_key)
+    if payload.action == "create":
+        if payload.amount_cents is None or payload.amount_cents <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="amount_cents must be a positive integer (cents)")
+        created = tools.escrow_create(row["key_hash"], payload.agent_id,
+                                      payload.amount_cents)
+        tools.record_usage(row["key_hash"], "escrow", 0)
+        return {**created, "price_cents": 0, "billing": {"charged_cents": 0}}
+    if payload.escrow_id is None:
+        raise HTTPException(status_code=400,
+                            detail="escrow_id is required for release")
+    try:
+        released = tools.escrow_release(row["key_hash"], payload.escrow_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="escrow not found for this key")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    tools.record_usage(row["key_hash"], "escrow", released["commission_cents"])
+    return {**released, "price_cents": released["commission_cents"]}
+
+
+class MediaCheckIn(BaseModel):
+    file_url: str
+
+@app.post("/tools/media-check")
+def tool_media_check(payload: MediaCheckIn,
+                     x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """كاشف المحتوى المزيف (5¢): يفحص رابط صورة بحثاً عن بصمة C2PA/JUMBF.
+    «أصيل» تعني وجود C2PA فقط — بيانات EXIF وحدها لا تكفي أبداً. يُخصم
+    فقط عند نجاح الجلب؛ رابط لا يُجلب يرجع 502 بلا خصم."""
+    row = _require_key(x_api_key)
+    data, error = tools.fetch_url_bytes(payload.file_url)
+    if error:
+        raise HTTPException(status_code=502, detail=error)
+    info = _charge_tool(row, "media-check", tools.PRICE_MEDIA_CHECK_CENTS)
+    result = tools.check_media_bytes(data)
+    result["billing"] = info
+    return result
+
+
+class LockIn(BaseModel):
+    file_path: str
+    agent_id: str
+    action: str  # acquire | release
+    ttl_seconds: int = tools.LOCK_DEFAULT_TTL_S
+
+@app.post("/tools/locks")
+def tool_locks(payload: LockIn,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """أقفال السياق المشترك (1¢ لكل محاولة): acquire يقفل مسار ملف
+    (TTL افتراضي 300 ثانية، حد أقصى 3600)؛ release يحرّره — فقط للوكيل
+    الذي يملكه. القفل مدعوم بجدول في قاعدة البيانات (لا Redis على
+    الخطة المجانية)."""
+    if not payload.file_path.strip():
+        raise HTTPException(status_code=400, detail="file_path must not be empty")
+    if not payload.agent_id.strip():
+        raise HTTPException(status_code=400, detail="agent_id must not be empty")
+    if payload.action not in ("acquire", "release"):
+        raise HTTPException(status_code=400,
+                            detail="action must be 'acquire' or 'release'")
+    row = _require_key(x_api_key)
+    info = _charge_tool(row, "locks", tools.PRICE_LOCK_CENTS)
+    if payload.action == "acquire":
+        result = tools.acquire_lock(row["key_hash"], payload.file_path,
+                                    payload.agent_id, payload.ttl_seconds)
+    else:
+        result = tools.release_lock(row["key_hash"], payload.file_path,
+                                    payload.agent_id)
+    result["billing"] = info
+    return result
+
+
+class ProofIn(BaseModel):
+    action_details: str
+
+@app.post("/tools/proof")
+def tool_proof(payload: ProofIn,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """إثبات السلوك (2¢): بصمة SHA-256 للإجراء + وقت UTC + nonce عشوائي،
+    مرتبطة بهاش الإثبات السابق لنفس المفتاح (سلسلة مثل provenance)."""
+    if not payload.action_details.strip():
+        raise HTTPException(status_code=400,
+                            detail="action_details must not be empty")
+    row = _require_key(x_api_key)
+    info = _charge_tool(row, "proof", tools.PRICE_PROOF_CENTS)
+    result = tools.append_proof(row["key_hash"], payload.action_details)
+    result["billing"] = info
+    return result
+
+
+class BudgetIn(BaseModel):
+    agent_id: str
+    max_limit_cents: int
+
+@app.post("/tools/budget")
+def tool_set_budget(payload: BudgetIn,
+                    x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """ضبط ميزانية وكيل — مجاناً (إعداد لا استدعاء): يحدّد أو يحدّث
+    الحد الأقصى بالسنت، ويحافظ على ما أُنفق حتى الآن."""
+    if not payload.agent_id.strip():
+        raise HTTPException(status_code=400, detail="agent_id must not be empty")
+    if payload.max_limit_cents < 0:
+        raise HTTPException(status_code=400,
+                            detail="max_limit_cents must be >= 0")
+    row = _require_key(x_api_key)
+    return tools.set_budget(row["key_hash"], payload.agent_id,
+                            payload.max_limit_cents)
+
+
+class SpendIn(BaseModel):
+    agent_id: str
+    amount_cents: int
+    reason: str = ""
+    action: str = "check"  # check | spend
+
+@app.post("/tools/spend")
+def tool_spend(payload: SpendIn,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """بوابة الإنفاق (1¢ لكل محاولة): check يتحقق فقط، وspend يتحقق
+    ويسجّل الإنفاق. مسموح iff current_spent + amount <= max_limit.
+    بلا ميزانية مضبوطة يرجع authorized=false (اضبطها عبر /tools/budget)."""
+    if not payload.agent_id.strip():
+        raise HTTPException(status_code=400, detail="agent_id must not be empty")
+    if payload.amount_cents <= 0:
+        raise HTTPException(status_code=400,
+                            detail="amount_cents must be a positive integer (cents)")
+    if payload.action not in ("check", "spend"):
+        raise HTTPException(status_code=400,
+                            detail="action must be 'check' or 'spend'")
+    row = _require_key(x_api_key)
+    info = _charge_tool(row, "spend", tools.PRICE_SPEND_CENTS)
+    result = tools.authorize_spend(row["key_hash"], payload.agent_id,
+                                   payload.amount_cents,
+                                   record=(payload.action == "spend"))
+    result["billing"] = info
+    return result
+
+
+class ShadowIn(BaseModel):
+    log_text: str | None = None
+    file_url: str | None = None
+
+@app.post("/tools/shadow")
+def tool_shadow(payload: ShadowIn,
+                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """اكتشاف الوكلاء غير المرئيين (10¢): يفحص سجلاً نصياً (حتى 500KB)
+    أو رابط ملف سجل، بحثاً عن مفاتيح API غير مسجلة واتصالات بنماذج
+    لغوية ومضيفات خارجية غير معروفة. الدليل يُقتص لـ 120 حرفاً،
+    والأسرار تُخفى في الدليل نفسه."""
+    if bool(payload.log_text) == bool(payload.file_url):
+        raise HTTPException(
+            status_code=400,
+            detail="provide exactly one of log_text or file_url")
+    row = _require_key(x_api_key)
+    if payload.file_url:
+        data, error = tools.fetch_url_bytes(payload.file_url)
+        if error:
+            raise HTTPException(status_code=502, detail=error)
+        log_text = data.decode("utf-8", errors="ignore")
+    else:
+        log_text = payload.log_text
+    if len(log_text) > tools.MAX_LOG_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"log too large: max {tools.MAX_LOG_CHARS // 1024}KB")
+    info = _charge_tool(row, "shadow", tools.PRICE_SHADOW_CENTS)
+    findings = tools.scan_log_text(log_text)
+    return {"findings": findings, "findings_count": len(findings),
+            "billing": info}
+
+
+class BrandPaletteIn(BaseModel):
+    colors: list[str]
+
+@app.post("/tools/brand-palette")
+def tool_set_brand_palette(payload: BrandPaletteIn,
+                           x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """تسجيل لوحة ألوان الشركة — مجاناً (إعداد): مصفوفة ألوان hex
+    (#RRGGBB). خاصة بالمفتاح — كل مفتاح لوحته هو."""
+    if not payload.colors:
+        raise HTTPException(status_code=400,
+                            detail="colors must be a non-empty array of hex colors")
+    row = _require_key(x_api_key)
+    try:
+        return tools.set_palette(row["key_hash"], payload.colors)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class BrandIn(BaseModel):
+    extracted_colors: list[str]
+
+@app.post("/tools/brand")
+def tool_brand(payload: BrandIn,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """حارس العلامة التجارية (2¢): يقارن الألوان المستخرجة بلوحة
+    الشركة المسجلة (مسافة إقليدية في RGB ‏<= 30 تعني مطابقة) ويرجع
+    نسبة توافق 0–100. بلا لوحة مسجلة يرجع 400."""
+    if not payload.extracted_colors:
+        raise HTTPException(
+            status_code=400,
+            detail="extracted_colors must be a non-empty array of hex colors")
+    row = _require_key(x_api_key)
+    palette = tools.get_palette(row["key_hash"])
+    if palette is None:
+        raise HTTPException(
+            status_code=400,
+            detail="no brand palette registered for this key — call "
+                   "POST /tools/brand-palette first to register your "
+                   "company colors")
+    try:
+        for color in payload.extracted_colors:
+            tools.parse_hex(color)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    info = _charge_tool(row, "brand", tools.PRICE_BRAND_CENTS)
+    result = tools.brand_check(payload.extracted_colors, palette)
+    result["billing"] = info
+    return result
 
 
 # ---- Billing: الدفع لكل استدعاء (5 سنت/فحص، USDC على Base) ----

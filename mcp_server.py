@@ -4,6 +4,12 @@
 
 أداة واحدة: scan_code(path, content) -> حكم PASS / WARN / FAIL.
 
++ مجموعة أدوات الوكلاء التسع (gate/tools.py): prompt_gate، memory_store،
+  memory_retrieve، escrow_create، escrow_release، media_check، acquire_lock،
+  release_lock، create_proof، spend_check، spend_record، set_budget،
+  shadow_scan، brand_check، set_brand_palette — كلها تتطلب المفتاح نفسه
+  وتُخصم من رصيده بالسنت (الضمان: عمولة 1% عند التحرير فقط).
+
 الدفع لكل استدعاء: 5 سنت للفحص، أول 20 فحصاً مجاناً لكل مفتاح API.
 مرّر المفتاح في معامل api_key أو في متغير البيئة GATE_API_KEY؛ بدون مفتاح
 لا يعمل الفحص إطلاقاً — الوصول إلى الـ API يكون مع مفتاح مشترى فقط.
@@ -30,7 +36,7 @@ import urllib.request
 
 from fastmcp import FastMCP
 
-from gate import billing, detectors, mcp_shield
+from gate import billing, detectors, mcp_shield, tools
 from gate.policy import decide, load_policy
 
 mcp = FastMCP("ai-code-security-gate")
@@ -136,6 +142,299 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     if info is not None:
         headline += _billing_line(info)
     return headline + "\n" + json.dumps(result, ensure_ascii=False, indent=2)
+
+
+# ---- Agent Tools Suite (gate/tools.py) — نفس الفوترة والمفاتيح ----
+# كل أداة تُخصم من رصيد المفتاح بالسنت (بلا فحوصات مجانية) وتُسجَّل في
+# tool_usage؛ الضمان بلا رسم استدعاء — عمولته 1% عند التحرير هي السعر.
+
+_KEY_REQUIRED = (
+    "🔑 An API key is required — there is no free demo. Buy a key on the "
+    "landing page (https://ai-code-security-gate.onrender.com): send USDC on "
+    "Base, submit the transaction hash, and your key appears instantly. "
+    "Then pass it as api_key (or set GATE_API_KEY).")
+_KEY_INVALID = (
+    "❌ Invalid API key. Buy a key on the landing page "
+    "(https://ai-code-security-gate.onrender.com) — send USDC on Base, "
+    "submit the transaction hash, and your key appears instantly.")
+
+
+def _mcp_require_key(api_key: str | None):
+    """تحقق من مفتاح MCP — يرجع (row, None) أو (None, رسالة خطأ)."""
+    key = api_key or os.environ.get("GATE_API_KEY", "")
+    if not key:
+        return None, _KEY_REQUIRED
+    row = billing.verify_key(key)
+    if row is None:
+        return None, _KEY_INVALID
+    return row, None
+
+
+def _mcp_charge_tool(row: dict, tool_name: str, cents: int):
+    """اخصم أداة من الرصيد وسجّلها — يرجع (info, None) أو (None, رسالة 402)."""
+    try:
+        info = billing.charge_cents(row["id"], cents,
+                                    endpoint=f"tools/{tool_name}")
+    except billing.InsufficientBalance as e:
+        return None, ("💳 Payment required (HTTP 402).\n" + json.dumps(
+            billing.payment_instructions(e.balance_cents, e.free_scans_left),
+            ensure_ascii=False, indent=2))
+    tools.record_usage(row["key_hash"], tool_name, cents)
+    return info, None
+
+
+def _tool_json(payload: dict, info: dict | None = None) -> str:
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if info is not None:
+        text += (f"\n[paid] charged ${info['charged_cents'] / 100:.2f} — "
+                 f"balance ${info['balance_cents'] / 100:.2f}")
+    return text
+
+
+@mcp.tool
+def prompt_gate(text: str, api_key: str | None = None) -> str:
+    """Redact PII/secrets from a prompt and block prompt-injection phrases.
+    Costs 1¢ per check. Returns sanitized_text, blocked, matched_phrase."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "prompt-gate", tools.PRICE_PROMPT_GATE_CENTS)
+    if err:
+        return err
+    return _tool_json(tools.sanitize_prompt(text), info)
+
+
+@mcp.tool
+def memory_store(project_id: str, memory_content: str,
+                 api_key: str | None = None) -> str:
+    """Store a memory for a project (isolated per API key). Costs 2¢."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "memory", tools.PRICE_MEMORY_CENTS)
+    if err:
+        return err
+    saved = tools.memory_store(row["key_hash"], project_id, memory_content)
+    return _tool_json({"status": "saved", "memory_id": saved["id"],
+                       "project_id": project_id}, info)
+
+
+@mcp.tool
+def memory_retrieve(project_id: str, query: str | None = None,
+                    api_key: str | None = None) -> str:
+    """Retrieve a project's memories for this key (newest first, max 20;
+    optional keyword filter). Costs 2¢."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "memory", tools.PRICE_MEMORY_CENTS)
+    if err:
+        return err
+    memories = tools.memory_retrieve(row["key_hash"], project_id, query=query)
+    return _tool_json({"memories": memories, "count": len(memories),
+                       "project_id": project_id}, info)
+
+
+@mcp.tool
+def escrow_create(agent_id: str, amount_cents: int,
+                  api_key: str | None = None) -> str:
+    """Create a simulated escrow (Pending) for an agent. Free — no per-call
+    fee; the 1% commission on release IS the price. Amounts in cents."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    try:
+        created = tools.escrow_create(row["key_hash"], agent_id, amount_cents)
+    except ValueError as e:
+        return f"❌ {e}"
+    tools.record_usage(row["key_hash"], "escrow", 0)
+    return _tool_json({**created, "price_cents": 0})
+
+
+@mcp.tool
+def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
+    """Release a Pending escrow: records a 1% commission on the released
+    amount (the price) and adds a positive reputation point to the agent.
+    Simulated — no real funds move."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    try:
+        released = tools.escrow_release(row["key_hash"], escrow_id)
+    except (LookupError, ValueError) as e:
+        return f"❌ {e}"
+    tools.record_usage(row["key_hash"], "escrow", released["commission_cents"])
+    return _tool_json({**released,
+                       "price_cents": released["commission_cents"]})
+
+
+@mcp.tool
+def media_check(file_url: str, api_key: str | None = None) -> str:
+    """Check an image URL for a C2PA/JUMBF signature. Costs 5¢ on a
+    successful fetch. Only C2PA counts as authentic — EXIF alone never does."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    data, fetch_error = tools.fetch_url_bytes(file_url)
+    if fetch_error:
+        return f"❌ {fetch_error}"
+    info, err = _mcp_charge_tool(row, "media-check", tools.PRICE_MEDIA_CHECK_CENTS)
+    if err:
+        return err
+    return _tool_json(tools.check_media_bytes(data), info)
+
+
+@mcp.tool
+def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
+                 api_key: str | None = None) -> str:
+    """Acquire a DB-backed lock on a file path (TTL 1–3600s, default 300).
+    Costs 1¢ per attempt. Fails if another agent holds a live lock."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "locks", tools.PRICE_LOCK_CENTS)
+    if err:
+        return err
+    result = tools.acquire_lock(row["key_hash"], file_path, agent_id, ttl_seconds)
+    return _tool_json(result, info)
+
+
+@mcp.tool
+def release_lock(file_path: str, agent_id: str,
+                 api_key: str | None = None) -> str:
+    """Release a lock — only the agent holding it can release it.
+    Costs 1¢ per attempt."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "locks", tools.PRICE_LOCK_CENTS)
+    if err:
+        return err
+    result = tools.release_lock(row["key_hash"], file_path, agent_id)
+    return _tool_json(result, info)
+
+
+@mcp.tool
+def create_proof(action_details: str, api_key: str | None = None) -> str:
+    """Create a hash-chained SHA-256 proof of an agent action (chained to
+    the key's previous proof). Costs 2¢. Returns proof_hash + timestamp."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "proof", tools.PRICE_PROOF_CENTS)
+    if err:
+        return err
+    return _tool_json(tools.append_proof(row["key_hash"], action_details), info)
+
+
+@mcp.tool
+def set_budget(agent_id: str, max_limit_cents: int,
+               api_key: str | None = None) -> str:
+    """Set or update a per-agent spending budget (cents). Free — this is
+    configuration, not a metered call."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    try:
+        result = tools.set_budget(row["key_hash"], agent_id, max_limit_cents)
+    except ValueError as e:
+        return f"❌ {e}"
+    return _tool_json(result)
+
+
+@mcp.tool
+def spend_check(agent_id: str, amount_cents: int, reason: str = "",
+                api_key: str | None = None) -> str:
+    """Authorize-only spend check against the agent's budget (no recording).
+    Costs 1¢ per attempt."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "spend", tools.PRICE_SPEND_CENTS)
+    if err:
+        return err
+    result = tools.authorize_spend(row["key_hash"], agent_id, amount_cents,
+                                   record=False)
+    return _tool_json(result, info)
+
+
+@mcp.tool
+def spend_record(agent_id: str, amount_cents: int, reason: str = "",
+                 api_key: str | None = None) -> str:
+    """Authorize AND record spending against the agent's budget.
+    Costs 1¢ per attempt."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    info, err = _mcp_charge_tool(row, "spend", tools.PRICE_SPEND_CENTS)
+    if err:
+        return err
+    result = tools.authorize_spend(row["key_hash"], agent_id, amount_cents,
+                                   record=True)
+    return _tool_json(result, info)
+
+
+@mcp.tool
+def shadow_scan(log_text: str | None = None, file_url: str | None = None,
+                api_key: str | None = None) -> str:
+    """Scan logs for unregistered API keys, LLM endpoint calls and unknown
+    external hosts. Costs 10¢. Give log_text or file_url (exactly one).
+    Secret evidence is masked in the findings."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    if bool(log_text) == bool(file_url):
+        return "❌ provide exactly one of log_text or file_url"
+    if file_url:
+        data, fetch_error = tools.fetch_url_bytes(file_url)
+        if fetch_error:
+            return f"❌ {fetch_error}"
+        log_text = data.decode("utf-8", errors="ignore")
+    if len(log_text) > tools.MAX_LOG_CHARS:
+        return f"❌ log too large: max {tools.MAX_LOG_CHARS // 1024}KB"
+    info, err = _mcp_charge_tool(row, "shadow", tools.PRICE_SHADOW_CENTS)
+    if err:
+        return err
+    findings = tools.scan_log_text(log_text)
+    return _tool_json({"findings": findings, "findings_count": len(findings)},
+                      info)
+
+
+@mcp.tool
+def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
+    """Register your company's brand palette (hex colors, e.g. #1A2B3C).
+    Free — this is configuration, not a metered call."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    try:
+        result = tools.set_palette(row["key_hash"], colors)
+    except ValueError as e:
+        return f"❌ {e}"
+    return _tool_json(result)
+
+
+@mcp.tool
+def brand_check(extracted_colors: list[str], api_key: str | None = None) -> str:
+    """Score extracted colors against your registered palette (RGB distance
+    <= 30 counts as a match). Costs 2¢. Register a palette first with
+    set_brand_palette."""
+    row, err = _mcp_require_key(api_key)
+    if err:
+        return err
+    palette = tools.get_palette(row["key_hash"])
+    if palette is None:
+        return ("❌ No brand palette registered for this key — call "
+                "set_brand_palette first to register your company colors.")
+    try:
+        for color in extracted_colors:
+            tools.parse_hex(color)
+    except ValueError as e:
+        return f"❌ {e}"
+    info, err = _mcp_charge_tool(row, "brand", tools.PRICE_BRAND_CENTS)
+    if err:
+        return err
+    return _tool_json(tools.brand_check(extracted_colors, palette), info)
 
 
 def main() -> None:
