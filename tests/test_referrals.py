@@ -403,3 +403,30 @@ def test_landing_referral_section_and_ref_js(client):
     assert "captureRef" in r.text
     assert "gate-ref" in r.text
     assert "localStorage.getItem('gate-ref')" in r.text
+
+
+# ---- health endpoint: JSON for machines, readable page for browsers ----
+
+def test_health_json_by_default(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "service": "ai-code-security-gate",
+                        "version": "0.1.0"}
+
+
+def test_health_html_for_browsers(client):
+    r = client.get("/health",
+                   headers={"Accept": "text/html,application/xhtml+xml"})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "Service is healthy" in r.text
+    assert "Back to the gate" in r.text
+
+
+def test_referral_example_is_its_own_block(client):
+    # رابط الإحالة الطويل كان يظهر مكسوراً وسط الجملة على شاشة الهاتف؛
+    # صار في سطر مستقل بصندوق خاص به
+    r = client.get("/")
+    assert r.status_code == 200
+    assert 'class="ref-example"' in r.text
+    assert "refLinkExample" in r.text

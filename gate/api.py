@@ -71,6 +71,7 @@ button.copy{background:#fff;color:#111;border:1px solid #111;padding:6px 12px;fo
 .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 pre{background:#f4f4f4;padding:14px;white-space:pre-wrap;border-radius:8px;direction:ltr;text-align:left;overflow-x:auto;word-break:break-word}
 code{word-break:break-all}
+.ref-example{background:#f4f4f4;padding:12px;border-radius:8px;margin:12px 0;overflow-x:auto;direction:ltr;text-align:left}.ref-example code{overflow-wrap:anywhere}
 .api-box{background:#f4f4f4;padding:12px;border-radius:8px;margin:12px 0;overflow-x:auto}
 .api-box .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .badge{font-size:20px;font-weight:bold}</style></head><body>
@@ -123,7 +124,8 @@ def greet(name):
 </div>
 
 <h2 data-i18n="refTitle">أحِل وأربح 30%</h2>
-<p data-i18n="refText">شارك رابط إحالتك الخاص (<code id="refLinkExample">/?ref=CODE</code>): تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
+<p data-i18n="refText">شارك رابط إحالتك الخاص: تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
+<div class="ref-example"><code id="refLinkExample">/?ref=CODE</code></div>
 
 <script>
 const I18N = {
@@ -153,7 +155,7 @@ const I18N = {
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
     refTitle: 'أحِل وأربح 30%',
-    refText: 'شارك رابط إحالتك الخاص (<code id="refLinkExample">/?ref=CODE</code>): تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
+    refText: 'شارك رابط إحالتك الخاص: تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
     copyAddr: 'نسخ العنوان',
     copied: 'تم النسخ ✓',
     tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
@@ -194,7 +196,7 @@ const I18N = {
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
     refTitle: 'Refer & earn 30%',
-    refText: 'Share your own referral link (<code id="refLinkExample">/?ref=CODE</code>): you earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
+    refText: 'Share your own referral link: you earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
     copyAddr: 'Copy address',
     copied: 'Copied ✓',
     tryTitle: 'Try a scan — 5 free trial scans',
@@ -330,7 +332,7 @@ captureRef();
 fillWallet();
 applyLang();
 </script>
-<p><a href="/health">health</a></p>
+<p><a href="/health">Service status</a></p>
 </body></html>"""
 
 class FileIn(BaseModel):
@@ -348,7 +350,17 @@ def home():
     return LANDING.replace("__WALLET__", billing.receiving_wallet())
 
 @app.get("/health")
-def health():
+def health(request: Request):
+    # المتصفح يطلب HTML فيرى صفحة حالة مقروءة؛ أي عميل آخر (بما فيه
+    # خطاف البقاء) يأخذ JSON كما كان — لا يتغير شيء على المراقبة.
+    if "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse("""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Code Security Gate — status</title>
+<style>body{font-family:system-ui,sans-serif;max-width:600px;margin:60px auto;padding:0 16px;line-height:1.7;text-align:center}</style>
+</head><body><h1>✅ Service is healthy</h1>
+<p>AI Code Security Gate is up and running.</p>
+<p>Version 0.1.0</p><p><a href="/">Back to the gate</a></p></body></html>""")
     return {"status": "ok", "service": "ai-code-security-gate", "version": "0.1.0"}
 
 @app.post("/scan")
