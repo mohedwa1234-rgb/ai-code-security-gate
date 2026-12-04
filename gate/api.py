@@ -147,7 +147,7 @@ button.copy{background:#fff;color:#111;border:1px solid #111;padding:6px 12px;fo
 .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 pre{background:#f4f4f4;padding:14px;white-space:pre-wrap;border-radius:8px;direction:ltr;text-align:left;overflow-x:auto;word-break:break-word}
 code{word-break:break-all}
-.ref-example{background:#f4f4f4;padding:12px;border-radius:8px;margin:12px 0;overflow-x:auto;direction:ltr;text-align:left}.ref-example code{overflow-wrap:anywhere}
+.ref-link-row{border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}.ref-link-row a{word-break:break-all;direction:ltr;text-align:left;display:block}.tag-badge{display:inline-block;background:#111;color:#fff;border-radius:20px;padding:2px 12px;font-size:13px;margin-bottom:6px}.ref-link-stats{font-size:13px;color:#555;margin-top:6px}
 .api-box{background:#f4f4f4;padding:12px;border-radius:8px;margin:12px 0;overflow-x:auto}
 .api-box .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .badge{font-size:20px;font-weight:bold}
@@ -330,7 +330,12 @@ def greet(name):
 
 <h2 data-i18n="refTitle">أحِل وأربح 30%</h2>
 <p data-i18n="refText">شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
-<div class="ref-example"><code id="refLinkExample">/?ref=CODE&amp;l=TOKEN</code></div>
+<div id="myLinks">
+<h3 data-i18n="refMyLinks">روابطي</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="refCode" data-i18n-ph="refCodePh" placeholder="رمزك — مثلاً mohammed" style="flex:1;min-width:160px;direction:ltr;text-align:left;padding:10px;box-sizing:border-box"><button onclick="loadMyLinks()" data-i18n="refShowLinks">عرض روابطي</button></div>
+<p id="refLinksMsg"></p>
+<div id="refLinksList"></div>
+</div>
 
 <script>
 const I18N = {
@@ -415,6 +420,14 @@ const I18N = {
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
     refTitle: 'أحِل وأربح 30%',
     refText: 'شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
+    refMyLinks: 'روابطي',
+    refCodePh: 'رمزك — مثلاً mohammed',
+    refShowLinks: 'عرض روابطي',
+    refLinksLoading: 'جارٍ تحميل الروابط…',
+    refLinksUnknown: 'لا توجد روابط لهذا الكود — تأكد من الكود أو راسل المالك',
+    refLinksError: 'تعذّر تحميل الروابط، حاول مجدداً',
+    refCopy: 'نسخ',
+    refLinkStats: 'مفاتيح: {keys} • مدفوع: {paid}$ • عمولة: {comm}$',
     copyAddr: 'نسخ العنوان',
     copied: 'تم النسخ ✓',
     tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
@@ -510,6 +523,14 @@ const I18N = {
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
     refTitle: 'Refer & earn 30%',
     refText: 'Share your own referral link — with a tagged link per channel (YouTube, Facebook…): every link you generate is a new unique link, and for each link you see who came from it, who paid, who is still pending, and the commission due vs paid. You earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
+    refMyLinks: 'My links',
+    refCodePh: 'Your code — e.g. mohammed',
+    refShowLinks: 'Show my links',
+    refLinksLoading: 'Loading links…',
+    refLinksUnknown: 'No links for this code — check the code or contact the owner',
+    refLinksError: 'Could not load the links, try again',
+    refCopy: 'Copy',
+    refLinkStats: 'keys: {keys} • paid: ${paid} • commission: ${comm}',
     copyAddr: 'Copy address',
     copied: 'Copied ✓',
     tryTitle: 'Try a scan — 5 free trial scans',
@@ -541,7 +562,7 @@ function applyLang(){
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
   localStorage.setItem('gate-lang', lang);
-  fillRefExample();
+  renderRefLinks();
   if (typeof updateTryLeft === 'function') updateTryLeft();
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
@@ -561,9 +582,57 @@ function fallbackCopy(text, done){
   try { document.execCommand('copy'); done(); } catch (e) {}
   document.body.removeChild(ta);
 }
-function fillRefExample(){
-  const el = document.getElementById('refLinkExample');
-  if (el) el.textContent = location.origin + '/?ref=CODE&l=TOKEN';
+let refLinksData = null;
+let refLinksError = null;
+function refLinksCode(){
+  const input = document.getElementById('refCode');
+  const typed = input ? input.value.trim().toLowerCase() : '';
+  if (typed) return typed;
+  try {
+    const q = new URLSearchParams(location.search).get('ref');
+    if (q) return q.trim().toLowerCase();
+  } catch (e) {}
+  return 'mohammed';
+}
+function escHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function loadMyLinks(){
+  const code = refLinksCode();
+  const input = document.getElementById('refCode');
+  if (input) input.value = code;
+  refLinksError = null;
+  refLinksData = null;
+  const msg = document.getElementById('refLinksMsg');
+  const list = document.getElementById('refLinksList');
+  if (msg) msg.textContent = I18N[lang].refLinksLoading;
+  if (list) list.innerHTML = '';
+  try {
+    const r = await fetch('/affiliate/links?code=' + encodeURIComponent(code));
+    if (!r.ok) { refLinksError = 'unknown'; }
+    else { refLinksData = await r.json(); }
+  } catch (e) { refLinksError = 'network'; }
+  renderRefLinks();
+}
+function renderRefLinks(){
+  const msg = document.getElementById('refLinksMsg');
+  const list = document.getElementById('refLinksList');
+  if (!msg || !list) return;
+  if (refLinksError === 'unknown') { msg.textContent = I18N[lang].refLinksUnknown; list.innerHTML = ''; return; }
+  if (refLinksError === 'network') { msg.textContent = I18N[lang].refLinksError; list.innerHTML = ''; return; }
+  if (!refLinksData || !refLinksData.links) return;
+  msg.textContent = '';
+  list.innerHTML = refLinksData.links.map(lk => {
+    const tagLabel = lang === 'ar' ? (lk.tag_ar || lk.tag) : lk.tag;
+    const stats = I18N[lang].refLinkStats
+      .replace('{keys}', lk.keys_count)
+      .replace('{paid}', (lk.paid_total_cents / 100).toFixed(2))
+      .replace('{comm}', (lk.commission_cents / 100).toFixed(2));
+    return '<div class="ref-link-row"><span class="tag-badge">' + escHtml(tagLabel) + '</span>' +
+      '<a href="' + escHtml(lk.link) + '" target="_blank" rel="noopener">' + escHtml(lk.link) + '</a>' +
+      '<button class="copy" data-link="' + escHtml(lk.link) + '" onclick="copyText(this.dataset.link, this)">' + escHtml(I18N[lang].refCopy) + '</button>' +
+      '<div class="ref-link-stats">' + escHtml(stats) + '</div></div>';
+  }).join('');
 }
 function captureRef(){
   try {
@@ -751,6 +820,7 @@ captureRef();
 fillWallet();
 applyLang();
 loadToolKey();
+loadMyLinks();
 </script>
 <p><a href="/health">Service status</a></p>
 </body></html>"""

@@ -309,10 +309,52 @@ def test_landing_captures_ref_and_link_token(client):
     assert "gate-ref-link" in r.text
     assert "captureRef" in r.text
     assert "link_token" in r.text
-    assert "/?ref=CODE" in r.text
-    assert "l=TOKEN" in r.text
     # tagged links explained (ar + en)
     assert "بوسم خاص" in r.text
     assert "tagged link" in r.text
     # no hardcoded live domain on the page
     assert "onrender.com" not in r.text
+
+
+# ---- live "My links" display on the landing page ----
+
+def test_landing_my_links_ui(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert 'id="myLinks"' in r.text
+    assert 'id="refCode"' in r.text
+    assert 'id="refLinksList"' in r.text
+    assert 'id="refLinksMsg"' in r.text
+    assert "loadMyLinks()" in r.text
+    assert "/affiliate/links?code=" in r.text
+    assert "tag-badge" in r.text
+    assert "ref-link-row" in r.text
+    # friendly errors in both languages
+    assert "لا توجد روابط لهذا الكود" in r.text
+    assert "No links for this code" in r.text
+    assert "تعذّر تحميل الروابط" in r.text
+    assert "Could not load the links" in r.text
+    # the static template box is gone — real links replace it
+    assert "refLinkExample" not in r.text
+    assert "onrender.com" not in r.text
+
+
+def test_links_mohammed_shape(client):
+    _make_affiliate(client, code="mohammed", name="Mohammed Edwan")
+    assert _mint(client, code="mohammed", tag="main").status_code == 200
+    r = client.get("/affiliate/links", params={"code": "mohammed"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["code"] == "mohammed"
+    assert len(d["links"]) == 2
+    base, main = d["links"]
+    assert base["tag"] == "base"
+    assert base["token"] is None
+    assert base["link"].endswith("/?ref=mohammed")
+    assert main["tag"] == "main"
+    assert main["token"]
+    assert "l=" + main["token"] in main["link"]
+    for row in d["links"]:
+        for field in ("keys_count", "paid_total_cents", "commission_cents",
+                      "commission_paid_cents", "commission_due_cents"):
+            assert field in row

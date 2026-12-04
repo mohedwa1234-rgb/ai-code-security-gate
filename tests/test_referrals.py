@@ -393,12 +393,12 @@ def test_landing_referral_section_and_ref_js(client):
     assert r.status_code == 200
     assert "أحِل وأربح 30%" in r.text
     assert "Refer & earn 30%" in r.text
-    assert "refLinkExample" in r.text
-    assert "/?ref=CODE" in r.text
-    # no hardcoded live domain on the page (gating rule) — the full link
-    # is built in the browser from location.origin
+    # live "My links" area replaces the old static template box
+    assert 'id="myLinks"' in r.text
+    assert "loadMyLinks()" in r.text
+    assert "/affiliate/links?code=" in r.text
+    # no hardcoded live domain on the page (gating rule)
     assert "onrender.com" not in r.text
-    assert "location.origin" in r.text
     # the buy form captures ?ref= into localStorage and sends it
     assert "captureRef" in r.text
     assert "gate-ref" in r.text
@@ -423,10 +423,12 @@ def test_health_html_for_browsers(client):
     assert "Back to the gate" in r.text
 
 
-def test_referral_example_is_its_own_block(client):
+def test_referral_links_render_as_own_rows(client):
     # رابط الإحالة الطويل كان يظهر مكسوراً وسط الجملة على شاشة الهاتف؛
-    # صار في سطر مستقل بصندوق خاص به
+    # صار كل رابط في صف مستقل بشارة الوسم الخاصة به وزر نسخ
     r = client.get("/")
     assert r.status_code == 200
-    assert 'class="ref-example"' in r.text
-    assert "refLinkExample" in r.text
+    assert 'id="refLinksList"' in r.text
+    assert "ref-link-row" in r.text
+    assert "tag-badge" in r.text
+    assert "refLinkExample" not in r.text
