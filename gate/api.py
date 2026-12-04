@@ -97,6 +97,26 @@ def _marketplace_via(request: Request) -> str | None:
             return name
     return None
 
+
+def _marketplace_identity(request: Request, via: str) -> str:
+    """هوية المتصل لطلب وكيل — تُستخدم key_hash لتخزين الأدوات (ذاكرة،
+    ضمان، أقفال، إثبات، ميزانية، لوحة، سجل استخدام) بدلاً من علامة
+    مشتركة واحدة لكل سوق. RapidAPI ترسل مفتاح اشتراك المتصل في ترويسة
+    X-RapidAPI-Key مع كل طلب موكَّل، فنحسب SHA-256 له ونستخدم
+    rapidapi:<الهاش> — المفتاح الخام نفسه لا يُحفظ ولا يُسجَّل ولا
+    يرجع في أي رد أبداً، وهذه الترويسة لا تُؤخذ بعين الاعتبار إلا بعد
+    أن يثبت سر الوكيل (_marketplace_via) أن الطلب جاء فعلاً من السوق،
+    فلا يمكن تزويرها بطلب مباشر. بلا ترويسة مفتاح مشترك نرجع للعلامة
+    المشتركة marketplace:<السوق> (توافق خلفي). Zyla لا ترسل أي ترويسة
+    تعرّف المشترك إلى المنشأ حسب توثيقها المعلن، فتبقى دائماً على
+    العلامة المشتركة marketplace:zyla."""
+    if via == "rapidapi":
+        sub_key = (request.headers.get("X-RapidAPI-Key") or "").strip()
+        if sub_key:
+            digest = hashlib.sha256(sub_key.encode("utf-8")).hexdigest()
+            return f"rapidapi:{digest}"
+    return f"marketplace:{via}"
+
 LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Code Security Gate — بوابة أمان الكود</title>
@@ -1349,9 +1369,14 @@ def verify_provenance(x_api_key: str | None = Header(default=None, alias="X-API-
 # أو بمفتاح غير صالح 401؛ وبرصيد غير كافٍ 402 مع تعليمات الدفع بـ USDC.
 # الاستثناء: طلبات الأسواق الوكيلة (RapidAPI/Zyla، سر مشترك صحيح في
 # الترويسة) تُقبل بلا مفتاح وبلا خصم — السوق تحاسب مشتركها، وتُسجَّل
-# المكالمة في tool_usage بهوية marketplace:<السوق> وبسعر 0¢. أما
-# /tools/usage و/tools/budget و/tools/brand-palette فتبقى بمفتاح مباشر
-# فقط (إعدادات وسجل خاصان بالمفتاح، بلا معنى خلف مفتاح سوق).
+# المكالمة في tool_usage بهوية المتصل وبسعر 0¢. هوية المتصل مشتقة لكل
+# مشترك على حدة (_marketplace_identity): مشترك RapidAPI بهوية
+# rapidapi:<هاش مفتاح اشتراكه>، ومشتركو Zyla بعلامة marketplace:zyla
+# واحدة (Zyla لا ترسل ترويسة تعرّف المشترك)، والوكيل بلا مفتاح مشترك
+# بعلامة marketplace:<السوق>. ولهذا يقبل POST /tools/budget
+# وPOST /tools/brand-palette الطلبات الوكيلة أيضاً — كلٌّ في نطاق هوية
+# متصله هو فقط. أما GET /tools/usage فيبقى بمفتاح مباشر فقط (سجل خاص
+# بالمفتاح، بلا معنى خلف مفتاح سوق).
 
 def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
     """اخصم أداة من الرصيد (مدفوعة دائماً — بلا مجاني) وسجّلها في
@@ -1371,13 +1396,16 @@ def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
 
 def _tool_caller(request: Request, x_api_key: str | None):
     """من ينادي الأداة: سوق وكيلة (RapidAPI/Zyla) أو حامل مفتاح مباشر.
-    يرجع (key_row, key_hash, via). الطلبات الوكيلة تشترك في هوية علامة
-    واحدة لكل سوق (marketplace:rapidapi / marketplace:zyla) — السوق
-    تحاسب مشتركها، فلا يُخصم من البوابة أي رصيد لها. سر وكيل خاطئ
-    يعني via=None فيسقط الطلب على _require_key ويرجع 401."""
+    يرجع (key_row, key_hash, via). الطلبات الوكيلة تُنسب لهوية متصل
+    خاصة بها عبر _marketplace_identity — مشترك RapidAPI له نطاق
+    معزول مشتق من مفتاح اشتراكه، ومشتركو Zyla يشتركون في علامة
+    marketplace:zyla واحدة (بلا ترويسة تعرّفهم)، والطلب الوكيل بلا
+    ترويسة مفتاح مشترك يرجع للعلامة المشتركة. السوق تحاسب مشتركها،
+    فلا يُخصم من البوابة أي رصيد للطلبات الوكيلة. سر وكيل خاطئ يعني
+    via=None فيسقط الطلب على _require_key ويرجع 401."""
     via = _marketplace_via(request)
     if via:
-        return None, f"marketplace:{via}", via
+        return None, _marketplace_identity(request, via), via
     row = _require_key(x_api_key)
     return row, row["key_hash"], None
 
@@ -1428,7 +1456,10 @@ def list_tools(request: Request):
             "<p>كل أداة مسار مستقل (POST /tools/...) وتتطلب X-API-Key، وتُخصم من "
             "رصيد مفتاحك بالسنت — الفحوصات المجانية العشرون خاصة بالفحص فقط "
             "ولا تنطبق على الأدوات. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
-            "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p><ul>" + rows + "</ul>"
+            "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها. "
+            "ولكل مشترك في RapidAPI نطاقه الخاص (مشتق من مفتاح اشتراكه) فذاكرته "
+            "وميزانية وكلائه ولوحته معزولة عن غيره؛ أما مشتركو Zyla فيشتركون في "
+            "نطاق واحد لأن Zyla لا ترسل ترويسة تعرّف المشترك.</p><ul>" + rows + "</ul>"
             "<p><a href=\"/\">← الصفحة الرئيسية (صناديق التجربة)</a></p>"
             "</body></html>")
     return {"tools": tools.CATALOG, "currency": "USDC on Base",
@@ -1483,8 +1514,9 @@ def tool_memory(payload: MemoryIn, request: Request,
     """الذاكرة المؤسسية (2¢ لكل عملية): store يحفظ نصاً لمشروع، وretrieve
     يرجع ذكريات المشروع (فلتر كلمات اختياري عبر query). الذكريات معزولة
     بين المفاتيح — مفتاح لا يرى ذكريات مفتاح آخر أبداً. طلب وكيل
-    (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم، وذاكرته مشتركة لكل
-    مشتركي تلك السوق (marketplace:<السوق>)."""
+    (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم، وذاكرته معزولة بهوية
+    المتصل (مشترك RapidAPI له نطاقه الخاص، ومشتركو Zyla يشتركون في
+    نطاق واحد)."""
     if not payload.project_id.strip():
         raise HTTPException(status_code=400, detail="project_id must not be empty")
     if payload.action not in ("store", "retrieve"):
@@ -1630,17 +1662,19 @@ class BudgetIn(BaseModel):
     max_limit_cents: int
 
 @app.post("/tools/budget")
-def tool_set_budget(payload: BudgetIn,
+def tool_set_budget(payload: BudgetIn, request: Request,
                     x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """ضبط ميزانية وكيل — مجاناً (إعداد لا استدعاء): يحدّد أو يحدّث
-    الحد الأقصى بالسنت، ويحافظ على ما أُنفق حتى الآن."""
+    الحد الأقصى بالسنت، ويحافظ على ما أُنفق حتى الآن. يقبل الطلبات
+    الوكيلة أيضاً — الميزانية تُسجَّل في نطاق هوية المتصل فقط (مشترك
+    RapidAPI له ميزانياته هو، ومشتركو Zyla يشتركون في نطاق واحد)."""
     if not payload.agent_id.strip():
         raise HTTPException(status_code=400, detail="agent_id must not be empty")
     if payload.max_limit_cents < 0:
         raise HTTPException(status_code=400,
                             detail="max_limit_cents must be >= 0")
-    row = _require_key(x_api_key)
-    return tools.set_budget(row["key_hash"], payload.agent_id,
+    _, key_hash, _ = _tool_caller(request, x_api_key)
+    return tools.set_budget(key_hash, payload.agent_id,
                             payload.max_limit_cents)
 
 
@@ -1655,10 +1689,9 @@ def tool_spend(payload: SpendIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """بوابة الإنفاق (1¢ لكل محاولة): check يتحقق فقط، وspend يتحقق
     ويسجّل الإنفاق. مسموح iff current_spent + amount <= max_limit.
-    بلا ميزانية مضبوطة يرجع authorized=false (اضبطها عبر /tools/budget).
-    طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم — لكن ضبط الميزانية
-    نفسه بمفتاح مباشر فقط، فبلا ميزانية مسجلة لهوية السوق يرجع
-    authorized=false."""
+    بلا ميزانية مضبوطة يرجع authorized=false (اضبطها عبر /tools/budget
+    — وهي تقبل الطلبات الوكيلة أيضاً، في نطاق هوية المتصل). طلب وكيل
+    (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم."""
     if not payload.agent_id.strip():
         raise HTTPException(status_code=400, detail="agent_id must not be empty")
     if payload.amount_cents <= 0:
@@ -1716,16 +1749,18 @@ class BrandPaletteIn(BaseModel):
     colors: list[str]
 
 @app.post("/tools/brand-palette")
-def tool_set_brand_palette(payload: BrandPaletteIn,
+def tool_set_brand_palette(payload: BrandPaletteIn, request: Request,
                            x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """تسجيل لوحة ألوان الشركة — مجاناً (إعداد): مصفوفة ألوان hex
-    (#RRGGBB). خاصة بالمفتاح — كل مفتاح لوحته هو."""
+    (#RRGGBB). خاصة بالمفتاح — كل مفتاح لوحته هو. يقبل الطلبات الوكيلة
+    أيضاً — اللوحة تُسجَّل في نطاق هوية المتصل فقط (مشترك RapidAPI له
+    لوحته هو، ومشتركو Zyla يشتركون في لوحة واحدة)."""
     if not payload.colors:
         raise HTTPException(status_code=400,
                             detail="colors must be a non-empty array of hex colors")
-    row = _require_key(x_api_key)
+    _, key_hash, _ = _tool_caller(request, x_api_key)
     try:
-        return tools.set_palette(row["key_hash"], payload.colors)
+        return tools.set_palette(key_hash, payload.colors)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1738,9 +1773,9 @@ def tool_brand(payload: BrandIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """حارس العلامة التجارية (2¢): يقارن الألوان المستخرجة بلوحة
     الشركة المسجلة (مسافة إقليدية في RGB ‏<= 30 تعني مطابقة) ويرجع
-    نسبة توافق 0–100. بلا لوحة مسجلة يرجع 400. طلب وكيل (RapidAPI/Zyla)
-    يُقبل بلا مفتاح وبلا خصم — لكن تسجيل اللوحة نفسه بمفتاح مباشر
-    فقط، فبلا لوحة مسجلة لهوية السوق يرجع 400."""
+    نسبة توافق 0–100. بلا لوحة مسجلة يرجع 400 — سجّل لوحتك أولاً عبر
+    POST /tools/brand-palette (وهي تقبل الطلبات الوكيلة أيضاً، في نطاق
+    هوية المتصل). طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم."""
     if not payload.extracted_colors:
         raise HTTPException(
             status_code=400,

@@ -283,20 +283,50 @@ def test_direct_key_401_402_and_success_unchanged(client):
 
 
 # ---------------------------------------------------------------------------
-# Config/usage endpoints stay direct-key only, even when proxied
+# Config/usage endpoints: /tools/usage stays direct-key only, but /tools/budget
+# and /tools/brand-palette now accept proxied calls too — scoped strictly to
+# the caller's own subscriber identity (per-subscriber isolation).
 # ---------------------------------------------------------------------------
 
-def test_config_endpoints_reject_proxied_calls_without_key(client, proxy_secret):
+def test_usage_still_rejects_proxied_calls_without_key(client, proxy_secret):
     r = client.get("/tools/usage", headers=_rapidapi_headers())
     assert r.status_code == 401
+
+
+def test_config_endpoints_accept_proxied_calls_scoped_per_subscriber(
+        client, proxy_secret):
+    # Subscriber A sets a budget + palette through the proxy; subscriber B
+    # (a different X-RapidAPI-Key) must not see or use them.
+    a = _rapidapi_headers() | {"X-RapidAPI-Key": "sub-key-A"}
+    b = _rapidapi_headers() | {"X-RapidAPI-Key": "sub-key-B"}
     r = client.post("/tools/budget",
                     json={"agent_id": "a1", "max_limit_cents": 5000},
-                    headers=_rapidapi_headers())
-    assert r.status_code == 401
+                    headers=a)
+    assert r.status_code == 200, r.text
+    assert r.json()["max_limit_cents"] == 5000
     r = client.post("/tools/brand-palette",
-                    json={"colors": ["#111111"]},
-                    headers=_rapidapi_headers())
-    assert r.status_code == 401
+                    json={"colors": ["#111111"]}, headers=a)
+    assert r.status_code == 200, r.text
+    # B has neither A's budget nor A's palette: spend is unauthorized and
+    # brand check fails for want of a palette.
+    r = client.post("/tools/spend",
+                    json={"agent_id": "a1", "amount_cents": 5,
+                          "action": "check"}, headers=b)
+    assert r.status_code == 200
+    assert r.json()["authorized"] is False
+    r = client.post("/tools/brand",
+                    json={"extracted_colors": ["#111111"]}, headers=b)
+    assert r.status_code == 400
+    # A, meanwhile, authorizes against its own budget and its own palette.
+    r = client.post("/tools/spend",
+                    json={"agent_id": "a1", "amount_cents": 5,
+                          "action": "check"}, headers=a)
+    assert r.status_code == 200
+    assert r.json()["authorized"] is True
+    r = client.post("/tools/brand",
+                    json={"extracted_colors": ["#111111"]}, headers=a)
+    assert r.status_code == 200
+    assert r.json()["compliance_score"] == 100
 
 
 def test_config_endpoints_still_work_with_direct_key(client):
