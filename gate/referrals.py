@@ -167,6 +167,48 @@ def create_affiliate(code: str, name: str, wallet: str | None = None) -> dict:
     return {"code": code, "name": name, "wallet": wallet}
 
 
+def list_affiliates() -> list[dict]:
+    """كل الشركاء مرتبين بالرمز — للوحة إدارة المفاتيح."""
+    with _connect() as conn:
+        rows = _execute(
+            conn,
+            "SELECT code, name, wallet, created_at FROM affiliates "
+            "ORDER BY code").fetchall()
+        return [dict(r) for r in rows]
+
+
+def bulk_create(items: list[dict] | None) -> dict:
+    """أنشئ عدة شركاء — ذرّي لكل عنصر لا للكل: عنصر سيئ (مكرر أو رمز
+    غير صالح) لا يمنع بقية العناصر. يرجع {results, created,
+    skipped_duplicate, invalid, total}؛ كل نتيجة: created /
+    skipped-duplicate / invalid مع السبب."""
+    results = []
+    created = skipped = invalid = 0
+    for item in items or []:
+        item = item or {}
+        raw_code = (item.get("code") or "").strip()
+        try:
+            aff = create_affiliate(item.get("code"), item.get("name"),
+                                   item.get("wallet"))
+            results.append({"code": aff["code"], "name": aff["name"],
+                            "status": "created", "reason": None,
+                            "referral_link": referral_link(aff["code"])})
+            created += 1
+        except DuplicateCodeError as e:
+            results.append({"code": raw_code.lower() or None,
+                            "name": item.get("name"),
+                            "status": "skipped-duplicate", "reason": str(e)})
+            skipped += 1
+        except InvalidCodeError as e:
+            results.append({"code": raw_code or None,
+                            "name": item.get("name"),
+                            "status": "invalid", "reason": str(e)})
+            invalid += 1
+    return {"results": results, "created": created,
+            "skipped_duplicate": skipped, "invalid": invalid,
+            "total": len(results)}
+
+
 def get_affiliate(code: str) -> dict | None:
     """صف شريك برمزه أو None."""
     code = _normalize_code(code)

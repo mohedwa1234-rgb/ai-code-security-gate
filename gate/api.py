@@ -1071,28 +1071,9 @@ def bulk_create_affiliates(payload: AffiliateBulkIn,
     عنصر لا للكل: عنصر سيئ (مكرر أو رمز غير صالح) لا يمنع بقية العناصر.
     يرجع نتيجة كل عنصر: created / skipped-duplicate / invalid (مع السبب)."""
     _require_admin(x_admin_token)
-    results = []
-    created = skipped = invalid = 0
-    for item in payload.affiliates:
-        raw_code = (item.code or "").strip()
-        try:
-            aff = referrals.create_affiliate(item.code, item.name, item.wallet)
-            results.append({"code": aff["code"], "name": aff["name"],
-                            "status": "created", "reason": None,
-                            "referral_link": referrals.referral_link(aff["code"])})
-            created += 1
-        except referrals.DuplicateCodeError as e:
-            results.append({"code": raw_code.lower() or None,
-                            "name": item.name, "status": "skipped-duplicate",
-                            "reason": str(e)})
-            skipped += 1
-        except referrals.InvalidCodeError as e:
-            results.append({"code": raw_code or None, "name": item.name,
-                            "status": "invalid", "reason": str(e)})
-            invalid += 1
-    return {"results": results, "created": created,
-            "skipped_duplicate": skipped, "invalid": invalid,
-            "total": len(results)}
+    return referrals.bulk_create(
+        [{"code": i.code, "name": i.name, "wallet": i.wallet}
+         for i in payload.affiliates])
 
 
 @app.get("/affiliate/stats")

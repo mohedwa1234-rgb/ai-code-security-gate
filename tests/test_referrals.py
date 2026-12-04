@@ -18,6 +18,9 @@ ADMIN = "test-admin-token"
 def _tmp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("BILLING_DB", str(tmp_path / "billing.db"))
     monkeypatch.setenv("RECEIVING_WALLET", WALLET)
+    # api.py reads ADMIN_TOKEN at import; dashboard.py reads it from the
+    # environment on every request — set both
+    monkeypatch.setenv("ADMIN_TOKEN", ADMIN)
     import gate.api as api
     monkeypatch.setattr(api, "ADMIN_TOKEN", ADMIN)
     yield
@@ -319,6 +322,68 @@ def test_bulk_requires_admin(client):
                     json={"affiliates": [{"code": "theo", "name": "T"}]},
                     headers={"X-Admin-Token": "wrong"})
     assert r.status_code == 401
+
+
+# ---- dashboard admin page ----
+
+def test_admin_dashboard_renders_affiliates_section(client):
+    assert _make_affiliate(client, "theo", "Theo Browne").status_code == 200
+    r = client.get("/dashboard", params={"key": ADMIN})
+    assert r.status_code == 200
+    assert "الشركاء (Affiliates)" in r.text
+    assert "theo" in r.text
+    assert "https://ai-code-security-gate.onrender.com/?ref=theo" in r.text
+    assert 'action="/dashboard/affiliates"' in r.text
+    assert 'action="/dashboard/affiliates/bulk"' in r.text
+    assert "code, name" in r.text
+    assert "showAffStats" in r.text
+    assert "fillStat" in r.text
+    # the login page (no token) must not show the affiliates section
+    r2 = client.get("/dashboard")
+    assert r2.status_code == 200
+    assert "الشركاء (Affiliates)" not in r2.text
+
+
+def test_dashboard_affiliate_create_form(client):
+    r = client.post("/dashboard/affiliates",
+                    data={"admin_token": ADMIN, "code": "theo",
+                          "name": "Theo Browne", "wallet": ""})
+    assert r.status_code == 200
+    assert "تم إنشاء الشريك" in r.text
+    assert "https://ai-code-security-gate.onrender.com/?ref=theo" in r.text
+    assert client.get("/affiliate/stats",
+                      params={"code": "theo"}).status_code == 200
+    # duplicate shows an error but still returns the admin page (200)
+    r2 = client.post("/dashboard/affiliates",
+                     data={"admin_token": ADMIN, "code": "theo",
+                           "name": "Theo", "wallet": ""})
+    assert r2.status_code == 200
+    assert "already exists" in r2.text
+    # wrong admin token -> 401
+    r3 = client.post("/dashboard/affiliates",
+                     data={"admin_token": "wrong", "code": "x", "name": "X"})
+    assert r3.status_code == 401
+
+
+def test_dashboard_affiliate_bulk_form(client):
+    r = client.post("/dashboard/affiliates/bulk",
+                    data={"admin_token": ADMIN,
+                          "lines": "theo, Theo Browne\n"
+                                   "gergely, Gergely Orosz\n"
+                                   "bad code!, Bad\n"})
+    assert r.status_code == 200
+    assert "تم إنشاء 2" in r.text
+    assert "غير صالح 1" in r.text
+    assert "skipped-duplicate" not in r.text  # none duplicated here
+    assert "invalid" in r.text
+    assert client.get("/affiliate/stats",
+                      params={"code": "theo"}).status_code == 200
+    assert client.get("/affiliate/stats",
+                      params={"code": "gergely"}).status_code == 200
+    # wrong admin token -> 401
+    r2 = client.post("/dashboard/affiliates/bulk",
+                     data={"admin_token": "wrong", "lines": "x, X"})
+    assert r2.status_code == 401
 
 
 # ---- landing page ----

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Form, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from gate import billing, telemetry
+from gate import billing, referrals, telemetry
 
 router = APIRouter()
 
@@ -200,6 +200,49 @@ a { color: #93c5fd; }
 .keybox { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px;
   background: #0f172a; border: 1px solid #334155; border-radius: 8px;
   padding: 12px; word-break: break-all; direction: ltr; text-align: left; }
+.ok { background: #14532d; color: #bbf7d0; border: 1px solid #16a34a;
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+button.mini { background: #334155; color: #e2e8f0; border: 0; padding: 6px 12px;
+  font-size: 13px; cursor: pointer; border-radius: 6px; }
+textarea { width: 100%; padding: 11px 12px; border-radius: 8px;
+  border: 1px solid #334155; background: #0f172a; color: #e2e8f0;
+  font-size: 14px; direction: ltr; text-align: left;
+  font-family: ui-monospace, Menlo, Consolas, monospace; }
+"""
+
+
+# ---------- Affiliates (نموذج إنشاء + إحصاءات) ----------
+
+_AFF_STATS_JS = """
+<script>
+async function showAffStats(){
+  const code = document.getElementById('statCode').value.trim().toLowerCase();
+  const el = document.getElementById('affStats');
+  if (!code) { el.innerHTML = '<p class="muted">أدخل رمز الشريك أولاً.</p>'; return; }
+  el.innerHTML = '<p class="muted">جارٍ التحميل…</p>';
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  try {
+    const r = await fetch('/affiliate/stats?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if (!r.ok) { el.innerHTML = '<div class="err">' + esc(d.detail || 'رمز غير معروف') + '</div>'; return; }
+    const usd = c => (c / 100).toFixed(2) + '$';
+    el.innerHTML = '<table>'
+      + '<tr><th>الشريك</th><td>' + esc(d.code) + ' — ' + esc(d.name) + '</td></tr>'
+      + '<tr><th>رابط الإحالة</th><td class="mono">' + esc(d.referral_link) + '</td></tr>'
+      + '<tr><th>عملاء مُحالون</th><td>' + d.referred_customers + '</td></tr>'
+      + '<tr><th>إجمالي ما دفعوه</th><td>' + d.total_paid_cents + ' سنت (' + usd(d.total_paid_cents) + ')</td></tr>'
+      + '<tr><th>عمولة مكتسبة</th><td>' + d.commission_earned_cents + ' سنت (' + usd(d.commission_earned_cents) + ')</td></tr>'
+      + '<tr><th>عمولة مدفوعة</th><td>' + d.commission_paid_cents + ' سنت (' + usd(d.commission_paid_cents) + ')</td></tr>'
+      + '<tr><th>عمولة مستحقة</th><td><b>' + d.commission_due_cents + ' سنت (' + usd(d.commission_due_cents) + ')</b></td></tr>'
+      + '</table>';
+  } catch (e) { el.innerHTML = '<div class="err">تعذّر التحميل — حاول مجدداً.</div>'; }
+}
+function fillStat(code){
+  document.getElementById('statCode').value = code;
+  showAffStats();
+  document.getElementById('affStats').scrollIntoView();
+}
+</script>
 """
 
 
@@ -429,9 +472,11 @@ def render_login_page(invalid: bool = False) -> str:
 </div></body></html>"""
 
 
-def render_admin_page(admin_token: str) -> str:
+def render_admin_page(admin_token: str, notice: str = "") -> str:
     """صفحة إدارة المفاتيح للمالك: قائمة المفاتيح (بلا قيم — الخادم
-    يحفظها مجزّأة فقط) + نموذج إنشاء مفتاح جديد."""
+    يحفظها مجزّأة فقط) + نموذج إنشاء مفتاح جديد + قسم الشركاء
+    (إنشاء شريك واحد أو جماعي + إحصاءات كل شريك). `notice` رسالة نتيجة
+    اختيارية تُعرض أعلى الصفحة بعد إرسال نموذج."""
     keys = billing.list_keys()
     esc = html.escape
     if keys:
@@ -447,6 +492,20 @@ def render_admin_page(admin_token: str) -> str:
                  + rows + "</table>")
     else:
         table = '<p class="muted">لا توجد مفاتيح بعد — أنشئ أول مفتاح أدناه.</p>'
+    affiliates = referrals.list_affiliates()
+    if affiliates:
+        aff_rows = "".join(
+            f'<tr><td class="mono">{esc(a["code"])}</td>'
+            f'<td>{esc(a["name"])}</td>'
+            f'<td class="mono">{esc((a.get("wallet") or "—"))}</td>'
+            f'<td class="mono">{esc(referrals.referral_link(a["code"]))}</td>'
+            f'<td><button type="button" class="mini" '
+            f'onclick="fillStat(\'{esc(a["code"])}\')">إحصاءات</button></td></tr>'
+            for a in affiliates)
+        aff_table = ("<table><tr><th>الرمز</th><th>الاسم</th><th>المحفظة</th>"
+                     "<th>رابط الإحالة</th><th></th></tr>" + aff_rows + "</table>")
+    else:
+        aff_table = '<p class="muted">لا يوجد شركاء بعد — أنشئ أول شريك أدناه.</p>'
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <title>إدارة المفاتيح — مركز القيادة</title>
@@ -454,6 +513,7 @@ def render_admin_page(admin_token: str) -> str:
 <body><div class="wrap">
 <h1>إدارة مفاتيح API</h1>
 <p class="sub">قائمة مفاتيحك الحالية — القيم لا تُعرض هنا أبداً.</p>
+{notice}
 <div class="panel"><h2>المفاتيح الحالية ({len(keys)})</h2>
 {table}
 <p class="muted">المفاتيح القديمة لا يمكن عرض قيمتها — أنشئ مفتاحاً جديداً إذا فقدتها.</p></div>
@@ -464,6 +524,35 @@ def render_admin_page(admin_token: str) -> str:
 <input type="text" id="keyName" name="name" placeholder="مثال: client-1" required></div>
 <button class="primary" type="submit">إنشاء المفتاح</button>
 </form></div>
+<div class="panel"><h2>الشركاء (Affiliates) — الإحالة 30%</h2>
+<p class="muted">كل شريك يربح 30% مما يدفعه عملاؤه المُحالون خلال أول 12 شهراً
+من إنشاء مفتاحهم، وتُدفع العمولة شهرياً بـ USDC. انسخ رابط إحالته وأرسله له.</p>
+{aff_table}</div>
+<div class="panel"><h2>إنشاء شريك واحد</h2>
+<form method="post" action="/dashboard/affiliates">
+<input type="hidden" name="admin_token" value="{esc(admin_token)}">
+<div class="field"><label for="affCode">الرمز (code)</label>
+<input type="text" id="affCode" name="code" placeholder="theo" required></div>
+<div class="field"><label for="affName">الاسم</label>
+<input type="text" id="affName" name="name" placeholder="Theo Browne" required></div>
+<div class="field"><label for="affWallet">محفظة USDC (اختياري)</label>
+<input type="text" id="affWallet" name="wallet" placeholder="0x…"></div>
+<button class="primary" type="submit">إنشاء الشريك</button>
+</form></div>
+<div class="panel"><h2>إنشاء جماعي</h2>
+<form method="post" action="/dashboard/affiliates/bulk">
+<input type="hidden" name="admin_token" value="{esc(admin_token)}">
+<div class="field"><label for="affLines">شريك في كل سطر — الصيغة: <span class="mono">code, name</span></label>
+<textarea id="affLines" name="lines" rows="5" placeholder="theo, Theo Browne&#10;gergely, Gergely Orosz"></textarea></div>
+<button class="primary" type="submit">إنشاء الكل</button>
+</form></div>
+<div class="panel"><h2>إحصاءات شريك</h2>
+<div class="field"><label for="statCode">رمز الشريك</label>
+<input type="text" id="statCode" placeholder="theo"></div>
+<button class="primary" type="button" onclick="showAffStats()">عرض الإحصاءات</button>
+<div id="affStats" style="margin-top:12px"></div>
+</div>
+{_AFF_STATS_JS}
 <p class="muted"><a href="/">العودة إلى الصفحة الرئيسية</a></p>
 </div></body></html>"""
 
@@ -527,6 +616,74 @@ def dashboard_create_key(admin_token: str = Form(...),
     key, _key_id = billing.create_key(clean_name)
     return HTMLResponse(render_key_created_page(
         key, clean_name, admin_token.strip()))
+
+
+# ---------- Affiliates: إنشاء شريك (واحد / جماعي) من صفحة الإدارة ----------
+
+
+def _parse_bulk_lines(lines: str) -> list[dict]:
+    """حوّل أسطر textarea الجماعية إلى عناصر {code, name, wallet?} —
+    سطر لكل شريك بالصيغة «code, name» (والمحفظة اختيارية بعد فاصلة ثالثة).
+    الأسطر الفارغة تُتخطى."""
+    items = []
+    for raw in (lines or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        items.append({
+            "code": parts[0] if parts else "",
+            "name": parts[1] if len(parts) > 1 else "",
+            "wallet": parts[2] if len(parts) > 2 else None,
+        })
+    return items
+
+
+def _bulk_notice(result: dict) -> str:
+    """رسالة نتيجة الإنشاء الجماعي: ملخص + جدول نتيجة كل عنصر."""
+    rows = "".join(
+        f'<tr><td class="mono">{html.escape(str(r.get("code") or "—"))}</td>'
+        f'<td>{html.escape(str(r.get("status")))}</td>'
+        f'<td class="muted">{html.escape(str(r.get("reason") or ""))}</td></tr>'
+        for r in result["results"])
+    table = (f"<table><tr><th>الرمز</th><th>النتيجة</th><th>السبب</th></tr>"
+             f"{rows}</table>") if rows else ""
+    cls = "ok" if result["invalid"] == 0 else "warn"
+    return (f'<div class="{cls}">تم إنشاء {result["created"]}، تخطي مكرر '
+            f'{result["skipped_duplicate"]}، غير صالح {result["invalid"]} '
+            f'(من أصل {result["total"]}).</div>{table}')
+
+
+@router.post("/dashboard/affiliates", response_class=HTMLResponse)
+def dashboard_create_affiliate(admin_token: str = Form(...),
+                               code: str = Form(...),
+                               name: str = Form(...),
+                               wallet: str = Form(default="")):
+    """إنشاء شريك إحالة واحد من صفحة الإدارة (form-encoded) — يعيد صفحة
+    الإدارة مع رسالة النتيجة ورابط الإحالة الجديد."""
+    if not _is_admin(admin_token):
+        raise HTTPException(status_code=401, detail="invalid admin token")
+    try:
+        aff = referrals.create_affiliate(code, name, wallet or None)
+        notice = (f'<div class="ok">تم إنشاء الشريك «{html.escape(aff["code"])}» — '
+                  f'رابط الإحالة: <span class="mono">'
+                  f'{html.escape(referrals.referral_link(aff["code"]))}</span></div>')
+    except (referrals.DuplicateCodeError, referrals.InvalidCodeError) as e:
+        notice = f'<div class="err">{html.escape(str(e))}</div>'
+    return HTMLResponse(render_admin_page(admin_token.strip(), notice=notice))
+
+
+@router.post("/dashboard/affiliates/bulk", response_class=HTMLResponse)
+def dashboard_bulk_affiliates(admin_token: str = Form(...),
+                              lines: str = Form(default="")):
+    """إنشاء شركاء جماعياً من textarea صفحة الإدارة (form-encoded) —
+    ذرّي لكل عنصر (نفس منطق POST /affiliate/bulk): عنصر سيئ لا يمنع
+    البقية. يعيد صفحة الإدارة مع ملخص وجدول النتائج."""
+    if not _is_admin(admin_token):
+        raise HTTPException(status_code=401, detail="invalid admin token")
+    result = referrals.bulk_create(_parse_bulk_lines(lines))
+    return HTMLResponse(render_admin_page(admin_token.strip(),
+                                          notice=_bulk_notice(result)))
 
 
 @router.get("/dashboard/stats")
