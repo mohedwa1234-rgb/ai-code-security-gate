@@ -48,7 +48,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, telemetry, tools, verify
+from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, store, telemetry, tools, verify
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -1434,34 +1434,11 @@ def _tool_billing_block(via):
 @app.get("/tools")
 def list_tools(request: Request):
     """دليل الأدوات التسع العام — بلا مفتاح: الأسماء والأسعار والمسارات.
-    المتصفح (Accept: text/html) يرى صفحة HTML مقروءة تربط كل أداة
-    بصندوق تجربتها على الصفحة الرئيسية؛ عميل API (JSON أو بلا Accept)
+    المتصفح (Accept: text/html) يرى صفحة المتجر التفاعلية (بطاقات +
+    نوافذ تفاصيل + نسخ كود تثبيت MCP)؛ عميل API (JSON أو بلا Accept)
     يأخذ نفس JSON كما كان تماماً."""
     if "text/html" in request.headers.get("accept", ""):
-        rows = "".join(
-            "<li><b>" + t["name_ar"] + " — " + t["name_en"] + "</b> — "
-            + (("عمولة 1% عند التحرير فقط (بلا رسم استدعاء)"
-                if t["price_cents"] == 0 else str(t["price_cents"]) + "¢")
-               + " — <code>" + t["endpoint"] + "</code><br>"
-               + t["description"]
-               + ' — <a href="/#tool-' + t["id"] + '">جرّبها على الصفحة الرئيسية</a></li>')
-            for t in tools.CATALOG)
-        return HTMLResponse(
-            "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<title>Agent Tools Suite — 9 أدوات</title>"
-            "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;"
-            "padding:0 16px;line-height:1.7}code{word-break:break-all}</style></head><body>"
-            "<h1>🛠️ مجموعة أدوات الوكلاء — 9 أدوات</h1>"
-            "<p>كل أداة مسار مستقل (POST /tools/...) وتتطلب X-API-Key، وتُخصم من "
-            "رصيد مفتاحك بالسنت — الفحوصات المجانية العشرون خاصة بالفحص فقط "
-            "ولا تنطبق على الأدوات. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
-            "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها. "
-            "ولكل مشترك في RapidAPI نطاقه الخاص (مشتق من مفتاح اشتراكه) فذاكرته "
-            "وميزانية وكلائه ولوحته معزولة عن غيره؛ أما مشتركو Zyla فيشتركون في "
-            "نطاق واحد لأن Zyla لا ترسل ترويسة تعرّف المشترك.</p><ul>" + rows + "</ul>"
-            "<p><a href=\"/\">← الصفحة الرئيسية (صناديق التجربة)</a></p>"
-            "</body></html>")
+        return HTMLResponse(store.render_store_page())
     return {"tools": tools.CATALOG, "currency": "USDC on Base",
             "auth": ("X-API-Key required for direct calls; marketplace "
                      "(RapidAPI/Zyla) subscribers are billed by their "
