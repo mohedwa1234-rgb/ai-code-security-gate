@@ -11,8 +11,9 @@
   وتُخصم من رصيده بالسنت (الضمان: عمولة 1% عند التحرير فقط).
 
 الدفع لكل استدعاء: 5 سنت للفحص، أول 20 فحصاً مجاناً لكل مفتاح API.
-مرّر المفتاح في معامل api_key أو في متغير البيئة GATE_API_KEY؛ بدون مفتاح
-لا يعمل الفحص إطلاقاً — الوصول إلى الـ API يكون مع مفتاح مشترى فقط.
+مرّر المفتاح كترويسة X-API-Key (ما يرسله زر "نسخ كود تثبيت MCP" في
+المتجر)، أو في معامل api_key، أو في متغير البيئة GATE_API_KEY؛ بدون
+مفتاح لا يعمل الفحص إطلاقاً — الوصول إلى الـ API يكون مع مفتاح مشترى فقط.
 عند نفاد الرصيد ترجع الأداة تعليمات الدفع (USDC على Base).
 
 التشغيل:
@@ -35,6 +36,7 @@ import urllib.error
 import urllib.request
 
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_headers
 
 from gate import billing, detectors, mcp_shield, tools
 from gate.policy import decide, load_policy
@@ -42,6 +44,20 @@ from gate.policy import decide, load_policy
 mcp = FastMCP("ai-code-security-gate")
 
 GATE_API_URL = os.environ.get("GATE_API_URL", "").rstrip("/")
+
+
+def _header_api_key() -> str:
+    """اقرأ المفتاح من ترويسة X-API-Key لطلب HTTP الحالي (إن وجد).
+
+    هذا ما يرسله زر "نسخ كود تثبيت MCP" في المتجر: العميل يضع المفتاح
+    كترويسة بدل معامل api_key. بلا طلب HTTP حي (stdio، أو عميل MCP
+    داخلي) يرجع "" ويسري الترتيب الاحتياطي المعتاد. لا يرفع استثناءً
+    أبداً — get_http_headers نفسها آمنة بلا طلب حي.
+    """
+    try:
+        return get_http_headers(include={"x-api-key"}).get("x-api-key", "") or ""
+    except Exception:
+        return ""
 
 
 def _scan_local(files: list[dict]) -> dict:
@@ -100,7 +116,8 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     Args:
         path: File path, e.g. "app.py" — used to pick language-aware rules.
         content: The full file content to scan.
-        api_key: Your paid API key (required — or set GATE_API_KEY once).
+        api_key: Your paid API key (required — or send it as an X-API-Key
+            header, or set GATE_API_KEY once).
             Without a key no scan runs. With a key, each scan costs $0.05
             after your first 20 free scans; out of credit returns payment
             instructions (USDC on Base) instead of a scan.
@@ -109,13 +126,14 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     WARN (passes with a warning), or FAIL (blocked — do not merge or run).
     On FAIL the findings list exactly what is wrong and where.
     """
-    key = api_key or os.environ.get("GATE_API_KEY", "")
+    key = _header_api_key() or api_key or os.environ.get("GATE_API_KEY", "")
     if not key:
         return ("🔑 An API key is required to scan — there is no free demo. "
                 "Buy a key on the landing page "
                 "(https://ai-code-security-gate.onrender.com): send USDC on "
                 "Base, submit the transaction hash, and your key appears "
-                "instantly. Then pass it as api_key (or set GATE_API_KEY).")
+                "instantly. Then pass it as api_key, send it as an X-API-Key "
+                "header, or set GATE_API_KEY.")
     row = billing.verify_key(key)
     if row is None:
         return ("❌ Invalid API key. Buy a key on the landing page "
@@ -152,7 +170,8 @@ _KEY_REQUIRED = (
     "🔑 An API key is required — there is no free demo. Buy a key on the "
     "landing page (https://ai-code-security-gate.onrender.com): send USDC on "
     "Base, submit the transaction hash, and your key appears instantly. "
-    "Then pass it as api_key (or set GATE_API_KEY).")
+    "Then pass it as api_key, send it as an X-API-Key header, or set "
+    "GATE_API_KEY.")
 _KEY_INVALID = (
     "❌ Invalid API key. Buy a key on the landing page "
     "(https://ai-code-security-gate.onrender.com) — send USDC on Base, "
@@ -160,8 +179,10 @@ _KEY_INVALID = (
 
 
 def _mcp_require_key(api_key: str | None):
-    """تحقق من مفتاح MCP — يرجع (row, None) أو (None, رسالة خطأ)."""
-    key = api_key or os.environ.get("GATE_API_KEY", "")
+    """تحقق من مفتاح MCP — يرجع (row, None) أو (None, رسالة خطأ).
+    الترتيب: (1) ترويسة X-API-Key لطلب HTTP الحالي، (2) معامل api_key،
+    (3) متغير البيئة GATE_API_KEY."""
+    key = _header_api_key() or api_key or os.environ.get("GATE_API_KEY", "")
     if not key:
         return None, _KEY_REQUIRED
     row = billing.verify_key(key)
@@ -171,13 +192,16 @@ def _mcp_require_key(api_key: str | None):
 
 
 def _mcp_charge_tool(row: dict, tool_name: str, cents: int):
-    """اخصم أداة من الرصيد وسجّلها — يرجع (info, None) أو (None, رسالة 402)."""
+    """اخصم أداة من الرصيد وسجّلها — يرجع (info, None) أو (None, رسالة 402).
+    رسالة 402 هنا بصياغة الأدوات نفسها (تسمّي الأداة وسعرها، بلا ذكر
+    للفحوصات المجانية) — مثل REST تماماً، لا بصياغة الفحص."""
     try:
         info = billing.charge_cents(row["id"], cents,
                                     endpoint=f"tools/{tool_name}")
     except billing.InsufficientBalance as e:
         return None, ("💳 Payment required (HTTP 402).\n" + json.dumps(
-            billing.payment_instructions(e.balance_cents, e.free_scans_left),
+            billing.tool_payment_instructions(tool_name, cents,
+                                              e.balance_cents),
             ensure_ascii=False, indent=2))
     tools.record_usage(row["key_hash"], tool_name, cents)
     return info, None
