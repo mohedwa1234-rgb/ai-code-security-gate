@@ -242,8 +242,28 @@ def receiving_wallet() -> str:
     return os.environ.get("RECEIVING_WALLET", "").strip()
 
 
-def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> dict:
+def _pay_block() -> dict:
+    """كتلة تعليمات الدفع بـ USDC على Base — مشتركة بين رسائل 402."""
     wallet = receiving_wallet()
+    return {
+        "network": "Base",
+        "chain_id": BASE_CHAIN_ID,
+        "token": "USDC",
+        "token_contract": USDC_BASE,
+        "pay_to": wallet or None,
+        "wallet_configured": bool(wallet),
+        "min_topup_cents": MIN_TOPUP_CENTS,
+        "how_to_topup": ("Send USDC on Base to the pay_to address, then call "
+                         "POST /billing/topup with {api_key, tx_hash}. "
+                         "No key yet? Pay first, then POST /billing/buy with "
+                         "{tx_hash} to get a key automatically."),
+        "topup_endpoint": "/billing/topup",
+    }
+
+
+def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> dict:
+    # رسالة 402 الخاصة بالفحص — صياغتها ثابتة ولا تتغير (الفحوصات
+    # المجانية تنطبق على الفحص فقط).
     return {
         "error": "insufficient_balance",
         "message": "No free scans left and balance is too low — top up USDC to continue.",
@@ -251,20 +271,24 @@ def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> di
         "price_usd": PRICE_PER_SCAN_CENTS / 100,
         "balance_cents": balance_cents,
         "free_scans_left": free_scans_left,
-        "pay": {
-            "network": "Base",
-            "chain_id": BASE_CHAIN_ID,
-            "token": "USDC",
-            "token_contract": USDC_BASE,
-            "pay_to": wallet or None,
-            "wallet_configured": bool(wallet),
-            "min_topup_cents": MIN_TOPUP_CENTS,
-            "how_to_topup": ("Send USDC on Base to the pay_to address, then call "
-                             "POST /billing/topup with {api_key, tx_hash}. "
-                             "No key yet? Pay first, then POST /billing/buy with "
-                             "{tx_hash} to get a key automatically."),
-            "topup_endpoint": "/billing/topup",
-        },
+        "pay": _pay_block(),
+    }
+
+
+def tool_payment_instructions(tool_name: str, price_cents: int,
+                              balance_cents: int = 0) -> dict:
+    """رسالة 402 الخاصة بالأدوات: تسمّي الأداة وسعرها بالسنت ورصيد
+    المفتاح — بلا أي ذكر للفحوصات المجانية (تلك خاصة بالفحص فقط
+    ولا تنطبق على الأدوات أبداً)."""
+    return {
+        "error": "insufficient_balance",
+        "tool": tool_name,
+        "message": (f"This tool ({tool_name}) costs {price_cents}¢ — your "
+                    f"balance is {balance_cents}¢. Top up USDC to continue."),
+        "price_cents": price_cents,
+        "price_usd": price_cents / 100,
+        "balance_cents": balance_cents,
+        "pay": _pay_block(),
     }
 
 
