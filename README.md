@@ -208,7 +208,7 @@ curl -X POST localhost:8000/tools/spend -H 'X-API-Key: sk-gate-...' \
 
 ## برنامج الإحالة — عمولة 30% لمدة 12 شهراً
 
-كل شريك له رمز ورابط إحالة خاص: `https://ai-code-security-gate.onrender.com/?ref=CODE` — صفحة الهبوط تقرأ `?ref=` من الرابط وتحفظه، ونموذج الشراء يرسله مع `POST /billing/buy` (و`POST /billing/topup` يقبل `ref` أيضاً). الشريك يربح **30% من كل ما يدفعه عملاؤه المُحالون خلال أول 12 شهراً من إنشاء مفتاحهم** (تقريب للأسفل بالسنت)، وتُدفع العمولة شهرياً بـ USDC. رمز غير معروف لا يفشل الشراء أبداً — يُتجاهل بصمت.
+كل شريك له رمز ورابط إحالة خاص: `https://ai-code-security-gate.onrender.com/?ref=CODE` — صفحة الهبوط تقرأ `?ref=` من الرابط وتحفظه، ونموذج الشراء يرسله مع `POST /billing/buy` (و`POST /billing/topup` يقبل `ref` أيضاً). ويمكن للمالك استخراج **روابط موسومة** لكل قناة (`/?ref=CODE&l=TOKEN`): كل استخراج يعطي رابطاً جديداً فريداً حتى لنفس الوسم، وصفحة الهبوط تقرأ `?l=` أيضاً وترسلها مع الشراء، فيظهر في الإحصاءات لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع. الشريك يربح **30% من كل ما يدفعه عملاؤه المُحالون خلال أول 12 شهراً من إنشاء مفتاحهم** (تقريب للأسفل بالسنت)، وتُدفع العمولة شهرياً بـ USDC. رمز غير معروف لا يفشل الشراء أبداً — يُتجاهل بصمت. روابط `?ref=CODE` القديمة بلا رمز رابط تستمر بالعمل كما قبل (تُسند إلى الرابط الأساسي).
 
 ```bash
 # إنشاء شريك (للمالك فقط — X-Admin-Token)
@@ -222,10 +222,23 @@ curl -X POST localhost:8000/affiliate/bulk -H 'X-Admin-Token: $ADMIN_TOKEN' \
   -d '{"affiliates": [{"code": "theo", "name": "Theo Browne"}, {"code": "swyx", "name": "Swyx"}]}'
 # -> {"results": [{"code": "theo", "status": "created", ...}, ...], "created": 2, "skipped_duplicate": 0, "invalid": 0, "total": 2}
 
-# إحصاءات شريك (عامة بالرمز)
+# إحصاءات شريك (عامة بالرمز) — تتضمن الآن تفصيلاً لكل رابط وقائمة إحالات
 curl 'localhost:8000/affiliate/stats?code=theo'
 # -> {"code": "theo", "referred_customers": 3, "total_paid_cents": 500,
-#     "commission_earned_cents": 150, "commission_paid_cents": 0, "commission_due_cents": 150, ...}
+#     "commission_earned_cents": 150, "commission_paid_cents": 0, "commission_due_cents": 150,
+#     "links": [{"tag": "base", "token": null, "keys_count": 1, ...},
+#               {"tag": "youtube", "token": "AbC123...", "keys_count": 2, ...}],
+#     "referrals": [{"key_id": 7, "status": "converted", "status_ar": "تم الدفع",
+#                    "commission_status": "due", "commission_status_ar": "مستحق", ...}], ...}
+
+# روابط موسومة: كل استخراج يعطي رابطاً جديداً فريداً لنفس الشريك (للمالك فقط)
+curl -X POST localhost:8000/affiliate/link -H 'X-Admin-Token: $ADMIN_TOKEN' \
+  -H 'Content-Type: application/json' -d '{"code": "theo", "tag": "youtube"}'
+# -> {"ok": true, "code": "theo", "tag": "youtube", "token": "AbC123...",
+#     "link": "https://ai-code-security-gate.onrender.com/?ref=theo&l=AbC123..."}
+# قائمة روابط شريك مع ملخص كل رابط
+curl 'localhost:8000/affiliate/links?code=theo'
+# -> {"code": "theo", "links": [{"tag": "base", "token": null, ...}, {"tag": "youtube", ...}]}
 
 # تسجيل دفعة عمولة بعد تحويل USDC للشريك (للمالك فقط)
 curl -X POST localhost:8000/affiliate/payout -H 'X-Admin-Token: $ADMIN_TOKEN' \

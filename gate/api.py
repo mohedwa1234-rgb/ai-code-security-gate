@@ -329,8 +329,8 @@ def greet(name):
 </div>
 
 <h2 data-i18n="refTitle">أحِل وأربح 30%</h2>
-<p data-i18n="refText">شارك رابط إحالتك الخاص: تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
-<div class="ref-example"><code id="refLinkExample">/?ref=CODE</code></div>
+<p data-i18n="refText">شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
+<div class="ref-example"><code id="refLinkExample">/?ref=CODE&amp;l=TOKEN</code></div>
 
 <script>
 const I18N = {
@@ -414,7 +414,7 @@ const I18N = {
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
     refTitle: 'أحِل وأربح 30%',
-    refText: 'شارك رابط إحالتك الخاص: تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
+    refText: 'شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
     copyAddr: 'نسخ العنوان',
     copied: 'تم النسخ ✓',
     tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
@@ -509,7 +509,7 @@ const I18N = {
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
     refTitle: 'Refer & earn 30%',
-    refText: 'Share your own referral link: you earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
+    refText: 'Share your own referral link — with a tagged link per channel (YouTube, Facebook…): every link you generate is a new unique link, and for each link you see who came from it, who paid, who is still pending, and the commission due vs paid. You earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
     copyAddr: 'Copy address',
     copied: 'Copied ✓',
     tryTitle: 'Try a scan — 5 free trial scans',
@@ -563,12 +563,15 @@ function fallbackCopy(text, done){
 }
 function fillRefExample(){
   const el = document.getElementById('refLinkExample');
-  if (el) el.textContent = location.origin + '/?ref=CODE';
+  if (el) el.textContent = location.origin + '/?ref=CODE&l=TOKEN';
 }
 function captureRef(){
   try {
-    const q = new URLSearchParams(location.search).get('ref');
+    const params = new URLSearchParams(location.search);
+    const q = params.get('ref');
     if (q) localStorage.setItem('gate-ref', q.trim().toLowerCase());
+    const l = params.get('l');
+    if (l) localStorage.setItem('gate-ref-link', l.trim());
   } catch (e) {}
 }
 function fillWallet(){
@@ -591,7 +594,8 @@ async function buyKey(){
   try {
     const r = await fetch('/billing/buy', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({tx_hash: tx, name: name || undefined,
-        ref: localStorage.getItem('gate-ref') || undefined})});
+        ref: localStorage.getItem('gate-ref') || undefined,
+        link_token: localStorage.getItem('gate-ref-link') || undefined})});
     const d = await r.json();
     if (!r.ok) {
       const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].buyError;
@@ -1804,6 +1808,7 @@ class TopupIn(BaseModel):
     api_key: str
     tx_hash: str
     ref: str | None = None
+    link_token: str | None = None
 
 @app.post("/billing/key")
 def create_api_key(payload: KeyCreateIn,
@@ -1838,9 +1843,17 @@ def topup(payload: TopupIn):
     result = billing.apply_topup(row["id"], payload.tx_hash)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
-    if payload.ref:
-        _record_referral(payload.ref, row["key_hash"], "topup",
-                         result["credited_cents"], payload.tx_hash)
+    if payload.ref or payload.link_token:
+        code, tag, token = _resolve_referral_link(payload.ref,
+                                                 payload.link_token)
+        if code:
+            event = _record_referral(code, row["key_hash"], "topup",
+                                     result["credited_cents"],
+                                     payload.tx_hash)
+            _record_attribution_safe(
+                code, token, tag, row["id"], "paid",
+                result["credited_cents"],
+                event["commission_cents"] if event else 0, "converted")
     return result
 
 
@@ -1848,6 +1861,7 @@ class BuyIn(BaseModel):
     tx_hash: str
     name: str | None = None
     ref: str | None = None
+    link_token: str | None = None
 
 @app.post("/billing/buy")
 def buy_key(payload: BuyIn):
@@ -1865,10 +1879,19 @@ def buy_key(payload: BuyIn):
     result = billing.apply_purchase(tx, payload.name)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
-    if payload.ref:
-        _record_referral(payload.ref,
-                         billing._hash_key(result["api_key"]), "buy",
-                         result["amount_cents"], tx)
+    if payload.ref or payload.link_token:
+        code, tag, token = _resolve_referral_link(payload.ref,
+                                                 payload.link_token)
+        if code:
+            key_hash = billing._hash_key(result["api_key"])
+            _record_attribution_safe(code, token, tag, result["key_id"],
+                                     "key_created", 0, 0, "pending")
+            event = _record_referral(code, key_hash, "buy",
+                                     result["amount_cents"], tx)
+            _record_attribution_safe(
+                code, token, tag, result["key_id"], "paid",
+                result["amount_cents"],
+                event["commission_cents"] if event else 0, "converted")
     return {"api_key": result["api_key"], "key_id": result["key_id"],
             "name": result["name"], "amount_cents": result["amount_cents"],
             "credited_cents": result["credited_cents"],
@@ -1882,14 +1905,48 @@ def buy_key(payload: BuyIn):
 # ---- Referrals: برنامج الإحالة — عمولة 30% لمدة 12 شهراً ----
 
 def _record_referral(ref: str, key_hash: str, kind: str, amount_cents: int,
-                     tx_hash: str) -> None:
+                     tx_hash: str) -> dict | None:
     """سجّل عمولة إحالة بعد دفعة ناجحة — لا تفشل الشراء أبداً إن تعذّر
-    التسجيل؛ رمز غير معروف يُتجاهل بصمت."""
+    التسجيل؛ رمز غير معروف يُتجاهل بصمت. يرجع حدث العمولة أو None."""
     try:
-        referrals.record_payment(tx_hash, ref, key_hash, kind, amount_cents)
+        return referrals.record_payment(tx_hash, ref, key_hash, kind,
+                                        amount_cents)
     except Exception:
         logger.warning("referral recording failed for ref=%s kind=%s",
                        ref, kind, exc_info=True)
+        return None
+
+
+def _resolve_referral_link(ref: str | None,
+                           link_token: str | None) -> tuple:
+    """حلّل الإحالة إلى (رمز الشريك، الوسم، رمز الرابط) — الرابط الموسوم
+    (?l=TOKEN) أقوى من ?ref= لأنه غير قابل للتخمين؛ ورمز غير معروف
+    يُتجاهل بصمت فيعود إلى ?ref=، وإن كان مجهولاً أيضاً يرجع None."""
+    token = (link_token or "").strip() or None
+    if token:
+        try:
+            link = referrals.get_link(token)
+        except Exception:
+            link = None
+        if link:
+            return link["affiliate_code"], link["tag"], token
+    if ref:
+        aff = referrals.get_affiliate(ref)
+        if aff:
+            return aff["code"], None, None
+    return None, None, None
+
+
+def _record_attribution_safe(code: str, token: str | None, tag: str | None,
+                             key_id: int, event: str, amount_cents: int,
+                             commission_cents: int, status: str) -> None:
+    """سجّل حدث إحالة — لا يفشل الشراء أبداً إن تعذّر التسجيل."""
+    try:
+        referrals.record_attribution(code, token, tag, key_id, event,
+                                     amount_cents, commission_cents, status)
+    except Exception:
+        logger.warning("referral attribution failed code=%s event=%s",
+                       code, event, exc_info=True)
 
 
 def _require_admin(x_admin_token: str | None) -> None:
@@ -1953,6 +2010,40 @@ def get_affiliate_stats(code: str = Query(...)):
     if stats is None:
         raise HTTPException(status_code=404, detail="unknown affiliate code")
     return stats
+
+
+class AffiliateLinkIn(BaseModel):
+    code: str
+    tag: str
+
+@app.post("/affiliate/link")
+def mint_affiliate_link(payload: AffiliateLinkIn,
+                        x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """استخرج رابط إحالة موسوماً جديداً — للمالك فقط (X-Admin-Token).
+    كل استدعاء يولّد رمز رابط (token) فريداً مختلفاً، حتى لنفس الرمز
+    والوسم؛ المتصل لا يزوّد الرمز أبداً. 404 إن لم يكن رمز الشريك
+    معروفاً، و400 لوسم فارغ أو أطول من 64 حرفاً."""
+    _require_admin(x_admin_token)
+    try:
+        link = referrals.mint_link(payload.code, payload.tag)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="unknown affiliate code")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, **link,
+            "commission_rate_percent": referrals.COMMISSION_RATE_PERCENT,
+            "commission_window_months": referrals.COMMISSION_WINDOW_MONTHS}
+
+
+@app.get("/affiliate/links")
+def get_affiliate_links(code: str = Query(...)):
+    """روابط شريك برمزه: الرابط الأساسي أولاً ثم الموسومة، كل منها
+    بملخص (مفاتيح، مدفوعات، عمولة مكتسبة/مدفوعة/مستحقة).
+    404 إن لم يكن الرمز معروفاً."""
+    result = referrals.list_links(code)
+    if result is None:
+        raise HTTPException(status_code=404, detail="unknown affiliate code")
+    return result
 
 
 class AffiliatePayoutIn(BaseModel):
