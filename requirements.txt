@@ -1,5 +1,13 @@
 pyyaml>=6.0
-fastapi>=0.110
+# Pinned on purpose: FastAPI's native telemetry middleware calls
+# opentelemetry get_logger() with positional args, which
+# opentelemetry-api >= 1.46 rejects (keyword-only) — every request
+# then 500s and Render's health check fails the deploy (seen Dec 2026:
+# deploys dep-dc9g5k1srm7s73b6so80 / dep-dc9g61lf04nc73bsqe50).
+# The app also disables FastAPI telemetry outright (gate/api.py), so
+# these pins are belt-and-braces for the known-good combo.
+fastapi==0.165.1
+opentelemetry-api==1.45.3
 uvicorn>=0.29
 httpx>=0.27  # مصلح Gemini عبر REST (gate/fixer.py) — بلا SDK إضافي
 fastmcp>=2.0  # خادم MCP مركَّب داخل الـ API على /mcp

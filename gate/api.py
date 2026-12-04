@@ -60,7 +60,14 @@ from mcp_server import mcp as _mcp
 _mcp_app = _mcp.http_app()
 
 app = FastAPI(title="AI Code Security Gate", version="0.1.0",
-              lifespan=_mcp_app.lifespan)
+              lifespan=_mcp_app.lifespan,
+              # FastAPI's native OpenTelemetry is OFF on purpose: its
+              # telemetry middleware calls opentelemetry get_logger() with
+              # positional args, which opentelemetry-api >= 1.46 rejects
+              # (keyword-only) — every request 500s and Render's health
+              # check fails the deploy. We have our own telemetry
+              # (gate/telemetry.py); nothing here uses FastAPI's.
+              telemetry={"tracing": False, "metrics": False, "logs": False})
 app.include_router(dashboard.router)
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
