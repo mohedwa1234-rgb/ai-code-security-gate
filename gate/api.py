@@ -60,21 +60,30 @@ app.include_router(dashboard.router)
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 
-# سر مشترك يرسله وكيل RapidAPI في ترويسة X-RapidAPI-Proxy-Secret مع كل
-# طلب موكَّل. الطلبات الحاملة له لا تحتاج مفتاح بوابة ولا يُخصم منها رصيد،
-# لأن RapidAPI نفسها تحاسب المشترك (حصة/تجاوز حسب الخطة) وتدفع لنا 75%.
-# بلا قيمة في البيئة، لا يُقبل أي طلب موكَّل.
+# أسرار مشتركة ترسلها أسواق الـ API الوكيلة مع كل طلب موكَّل:
+# - RapidAPI: ترويسة X-RapidAPI-Proxy-Secret (متغير RAPIDAPI_PROXY_SECRET)
+# - Zyla: ترويسة X-Origin-Key (متغير ZYLA_ORIGIN_SECRET)
+# الطلبات الحاملة لسر صحيح لا تحتاج مفتاح بوابة ولا يُخصم منها رصيد، لأن
+# السوق نفسها تحاسب المشترك (حصة/تجاوز حسب الخطة) وتدفع لنا حصتنا
+# (RapidAPI ‏75%، Zyla ‏80%). سر غير مضبوط في البيئة لا يقبل أي طلب أبداً.
 RAPIDAPI_PROXY_SECRET = os.environ.get("RAPIDAPI_PROXY_SECRET", "").strip()
+ZYLA_ORIGIN_SECRET = os.environ.get("ZYLA_ORIGIN_SECRET", "").strip()
 
 
-def _is_rapidapi_proxy(request: Request) -> bool:
-    """True when the call came through RapidAPI's proxy with the shared
-    secret. Uses a constant-time comparison; a missing/empty env secret
-    never authenticates anything."""
-    if not RAPIDAPI_PROXY_SECRET:
-        return False
-    given = request.headers.get("X-RapidAPI-Proxy-Secret", "")
-    return bool(given) and hmac.compare_digest(given, RAPIDAPI_PROXY_SECRET)
+def _marketplace_via(request: Request) -> str | None:
+    """اسم السوق التي جاء منها الطلب الموكَّل (rapidapi/zyla)، أو None.
+    المقارنة بزمن ثابت؛ سر فارغ لا يقبل شيئاً أبداً. تُقرأ الأسرار من
+    متغيرات الوحدة عند كل استدعاء حتى يسهل اختبارها."""
+    for name, header, secret in (
+        ("rapidapi", "X-RapidAPI-Proxy-Secret", RAPIDAPI_PROXY_SECRET),
+        ("zyla", "X-Origin-Key", ZYLA_ORIGIN_SECRET),
+    ):
+        if not secret:
+            continue
+        given = request.headers.get(header, "")
+        if given and hmac.compare_digest(given, secret):
+            return name
+    return None
 
 LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -385,11 +394,13 @@ def scan_code(payload: ScanIn, request: Request,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """فحص فوري — يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية).
     يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح، وعند نفاد الرصيد
-    يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات وكيل RapidAPI
-    (سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم — RapidAPI تحاسبها."""
-    if _is_rapidapi_proxy(request):
-        billing_info = {"via": "rapidapi", "charged_cents": 0,
-                        "note": "billed by RapidAPI"}
+    يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات أسواق الـ API
+    الوكيلة (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم —
+    السوق تحاسبها."""
+    via = _marketplace_via(request)
+    if via:
+        billing_info = {"via": via, "charged_cents": 0,
+                        "note": f"billed by {via}"}
     else:
         row = _require_key(x_api_key)
         try:
@@ -581,7 +592,8 @@ def scan_batch(payload: BatchIn, request: Request,
         else:
             to_scan.append(f)
 
-    via_proxy = _is_rapidapi_proxy(request)
+    via = _marketplace_via(request)
+    via_proxy = via is not None
     if via_proxy:
         key_row = None
     else:
@@ -656,8 +668,8 @@ def scan_batch(payload: BatchIn, request: Request,
             skipped, survivors, quarantine, fix_offer),
     }
     if via_proxy:
-        result["billing"] = {"via": "rapidapi", "charged_cents": charged_total,
-                             "note": "billed by RapidAPI"}
+        result["billing"] = {"via": via, "charged_cents": charged_total,
+                             "note": f"billed by {via}"}
     else:
         fresh = billing.verify_key(x_api_key)
         info = billing.balance_info(fresh)
@@ -687,7 +699,7 @@ def fix_batch(payload: BatchFixIn, request: Request,
     بلا confirm=true يرجع عرض السعر فقط دون خصم أو إصلاح. مع confirm=true:
     يُخصم 25 سنت فقط عما يكمل الدورة كاملة — ما يفشل في أي خطوة يبقى في
     العزل مجاناً."""
-    via_proxy = _is_rapidapi_proxy(request)
+    via_proxy = _marketplace_via(request) is not None
     key_row = None if via_proxy else _require_key(x_api_key)
     price = fixer.CYCLE_PRICE_CENTS
     n = len(payload.files)
@@ -908,9 +920,9 @@ def scan_mcp(payload: McpScanIn, request: Request,
     خارجي — تسميم أدوات، استدعاء Shell، أسرار في env، صلاحيات مفرطة.
     يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية). يرجع حكماً
     وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال فقط: لا يستطيع
-    كشف خادم يتحوّل إلى خبيث أثناء التشغيل. طلبات وكيل RapidAPI (سر
-    مشترك صحيح) تُقبل بلا مفتاح — RapidAPI تحاسبها."""
-    if not _is_rapidapi_proxy(request):
+    كشف خادم يتحوّل إلى خبيث أثناء التشغيل. طلبات أسواق الـ API الوكيلة
+    (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح — السوق تحاسبها."""
+    if _marketplace_via(request) is None:
         _require_key(x_api_key)
     if isinstance(payload.config, str):
         try:
