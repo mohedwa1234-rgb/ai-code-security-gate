@@ -1347,6 +1347,11 @@ def verify_provenance(x_api_key: str | None = Header(default=None, alias="X-API-
 # كل أداة تتطلب X-API-Key وتُخصم من رصيد المفتاح مباشرة بالسنت — لا
 # تستهلك الفحوصات المجانية العشرين (تلك خاصة بالفحص فقط). بلا مفتاح
 # أو بمفتاح غير صالح 401؛ وبرصيد غير كافٍ 402 مع تعليمات الدفع بـ USDC.
+# الاستثناء: طلبات الأسواق الوكيلة (RapidAPI/Zyla، سر مشترك صحيح في
+# الترويسة) تُقبل بلا مفتاح وبلا خصم — السوق تحاسب مشتركها، وتُسجَّل
+# المكالمة في tool_usage بهوية marketplace:<السوق> وبسعر 0¢. أما
+# /tools/usage و/tools/budget و/tools/brand-palette فتبقى بمفتاح مباشر
+# فقط (إعدادات وسجل خاصان بالمفتاح، بلا معنى خلف مفتاح سوق).
 
 def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
     """اخصم أداة من الرصيد (مدفوعة دائماً — بلا مجاني) وسجّلها في
@@ -1362,6 +1367,40 @@ def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
         raise HTTPException(status_code=402, detail=detail)
     tools.record_usage(key_row["key_hash"], tool_name, price_cents)
     return info
+
+
+def _tool_caller(request: Request, x_api_key: str | None):
+    """من ينادي الأداة: سوق وكيلة (RapidAPI/Zyla) أو حامل مفتاح مباشر.
+    يرجع (key_row, key_hash, via). الطلبات الوكيلة تشترك في هوية علامة
+    واحدة لكل سوق (marketplace:rapidapi / marketplace:zyla) — السوق
+    تحاسب مشتركها، فلا يُخصم من البوابة أي رصيد لها. سر وكيل خاطئ
+    يعني via=None فيسقط الطلب على _require_key ويرجع 401."""
+    via = _marketplace_via(request)
+    if via:
+        return None, f"marketplace:{via}", via
+    row = _require_key(x_api_key)
+    return row, row["key_hash"], None
+
+
+def _charge_tool_call(key_row, key_hash, via, tool_name, price_cents):
+    """فوترة استدعاء أداة واحد. المباشر يُخصم من رصيد المفتاح (402 عند
+    عدم الكفاية) ويُسجَّل في tool_usage؛ الوكيل تُسجَّل مكالمته بـ 0¢
+    ويرجع كتلة فوترة تقول إن السوق هي من تحاسبه — ولا تدّعي أبداً أنه
+    خُصم من رصيد."""
+    if via:
+        tools.record_usage(key_hash, tool_name, 0)
+        return {"via": via, "charged_cents": 0,
+                "note": f"billed by {via}"}
+    return _charge_tool(key_row, tool_name, price_cents)
+
+
+def _tool_billing_block(via):
+    """كتلة الفوترة لاستدعاء بلا رسم (إنشاء ضمان أو تحريره — العمولة
+    تُسجَّل ولا تُخصم): مباشر 0¢، ووكيل يذكر السوق التي تحاسبه."""
+    if via:
+        return {"via": via, "charged_cents": 0,
+                "note": f"billed by {via}"}
+    return {"charged_cents": 0}
 
 
 @app.get("/tools")
@@ -1388,13 +1427,17 @@ def list_tools(request: Request):
             "<h1>🛠️ مجموعة أدوات الوكلاء — 9 أدوات</h1>"
             "<p>كل أداة مسار مستقل (POST /tools/...) وتتطلب X-API-Key، وتُخصم من "
             "رصيد مفتاحك بالسنت — الفحوصات المجانية العشرون خاصة بالفحص فقط "
-            "ولا تنطبق على الأدوات.</p><ul>" + rows + "</ul>"
+            "ولا تنطبق على الأدوات. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
+            "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p><ul>" + rows + "</ul>"
             "<p><a href=\"/\">← الصفحة الرئيسية (صناديق التجربة)</a></p>"
             "</body></html>")
     return {"tools": tools.CATALOG, "currency": "USDC on Base",
-            "auth": "X-API-Key required for every tool call",
+            "auth": ("X-API-Key required for direct calls; marketplace "
+                     "(RapidAPI/Zyla) subscribers are billed by their "
+                     "marketplace and need no gate key"),
             "pricing_note": ("Prices in cents (1¢ = $0.01), charged from the key "
                              "balance — the 20 free scans do not apply to tools. "
+                             "Marketplace calls are not charged by the gate. "
                              "Escrow has no per-call fee: its 1% release "
                              "commission IS the price."),
             "usage_endpoint": "GET /tools/usage"}
@@ -1413,14 +1456,16 @@ class PromptGateIn(BaseModel):
     text: str
 
 @app.post("/tools/prompt-gate")
-def tool_prompt_gate(payload: PromptGateIn,
+def tool_prompt_gate(payload: PromptGateIn, request: Request,
                      x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """بوابة حماية الأوامر (1¢): تنقية البريد والهاتف والبطاقات والأسرار
-    من النص، وحظر عبارات حقن الأوامر."""
+    من النص، وحظر عبارات حقن الأوامر. طلب وكيل (RapidAPI/Zyla) يُقبل
+    بلا مفتاح وبلا خصم."""
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="text must not be empty")
-    row = _require_key(x_api_key)
-    info = _charge_tool(row, "prompt-gate", tools.PRICE_PROMPT_GATE_CENTS)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    info = _charge_tool_call(key_row, key_hash, via, "prompt-gate",
+                             tools.PRICE_PROMPT_GATE_CENTS)
     result = tools.sanitize_prompt(payload.text)
     result["billing"] = info
     return result
@@ -1433,11 +1478,13 @@ class MemoryIn(BaseModel):
     query: str | None = None
 
 @app.post("/tools/memory")
-def tool_memory(payload: MemoryIn,
+def tool_memory(payload: MemoryIn, request: Request,
                 x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """الذاكرة المؤسسية (2¢ لكل عملية): store يحفظ نصاً لمشروع، وretrieve
     يرجع ذكريات المشروع (فلتر كلمات اختياري عبر query). الذكريات معزولة
-    بين المفاتيح — مفتاح لا يرى ذكريات مفتاح آخر أبداً."""
+    بين المفاتيح — مفتاح لا يرى ذكريات مفتاح آخر أبداً. طلب وكيل
+    (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم، وذاكرته مشتركة لكل
+    مشتركي تلك السوق (marketplace:<السوق>)."""
     if not payload.project_id.strip():
         raise HTTPException(status_code=400, detail="project_id must not be empty")
     if payload.action not in ("store", "retrieve"):
@@ -1446,14 +1493,15 @@ def tool_memory(payload: MemoryIn,
     if payload.action == "store" and not (payload.memory_content or "").strip():
         raise HTTPException(status_code=400,
                             detail="memory_content is required for store")
-    row = _require_key(x_api_key)
-    info = _charge_tool(row, "memory", tools.PRICE_MEMORY_CENTS)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    info = _charge_tool_call(key_row, key_hash, via, "memory",
+                             tools.PRICE_MEMORY_CENTS)
     if payload.action == "store":
-        saved = tools.memory_store(row["key_hash"], payload.project_id,
+        saved = tools.memory_store(key_hash, payload.project_id,
                                    payload.memory_content)
         return {"status": "saved", "memory_id": saved["id"],
                 "project_id": payload.project_id, "billing": info}
-    memories = tools.memory_retrieve(row["key_hash"], payload.project_id,
+    memories = tools.memory_retrieve(key_hash, payload.project_id,
                                      query=payload.query)
     return {"memories": memories, "count": len(memories),
             "project_id": payload.project_id, "billing": info}
@@ -1466,53 +1514,59 @@ class EscrowIn(BaseModel):
     escrow_id: int | None = None
 
 @app.post("/tools/escrow")
-def tool_escrow(payload: EscrowIn,
+def tool_escrow(payload: EscrowIn, request: Request,
                 x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """بروتوكول الثقة والسمعة (محاكاة — لا أموال حقيقية): create يقفل
     مبلغاً (Pending) بلا رسم؛ release يحرّره ويسجّل عمولة 1% على المبلغ
-    المحرر (هي السعر) + نقطة سمعة إيجابية للوكيل. المبالغ بالسنت دائماً."""
+    المحرر (هي السعر) + نقطة سمعة إيجابية للوكيل. المبالغ بالسنت دائماً.
+    طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم — العمولة تُسجَّل
+    كما هي ولا تُخصم من أي رصيد."""
     if not payload.agent_id.strip():
         raise HTTPException(status_code=400, detail="agent_id must not be empty")
     if payload.action not in ("create", "release"):
         raise HTTPException(status_code=400,
                             detail="action must be 'create' or 'release'")
-    row = _require_key(x_api_key)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
     if payload.action == "create":
         if payload.amount_cents is None or payload.amount_cents <= 0:
             raise HTTPException(
                 status_code=400,
                 detail="amount_cents must be a positive integer (cents)")
-        created = tools.escrow_create(row["key_hash"], payload.agent_id,
+        created = tools.escrow_create(key_hash, payload.agent_id,
                                       payload.amount_cents)
-        tools.record_usage(row["key_hash"], "escrow", 0)
-        return {**created, "price_cents": 0, "billing": {"charged_cents": 0}}
+        tools.record_usage(key_hash, "escrow", 0)
+        return {**created, "price_cents": 0,
+                "billing": _tool_billing_block(via)}
     if payload.escrow_id is None:
         raise HTTPException(status_code=400,
                             detail="escrow_id is required for release")
     try:
-        released = tools.escrow_release(row["key_hash"], payload.escrow_id)
+        released = tools.escrow_release(key_hash, payload.escrow_id)
     except LookupError:
         raise HTTPException(status_code=404, detail="escrow not found for this key")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    tools.record_usage(row["key_hash"], "escrow", released["commission_cents"])
-    return {**released, "price_cents": released["commission_cents"]}
+    tools.record_usage(key_hash, "escrow", released["commission_cents"])
+    return {**released, "price_cents": released["commission_cents"],
+            "billing": _tool_billing_block(via)}
 
 
 class MediaCheckIn(BaseModel):
     file_url: str
 
 @app.post("/tools/media-check")
-def tool_media_check(payload: MediaCheckIn,
+def tool_media_check(payload: MediaCheckIn, request: Request,
                      x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """كاشف المحتوى المزيف (5¢): يفحص رابط صورة بحثاً عن بصمة C2PA/JUMBF.
     «أصيل» تعني وجود C2PA فقط — بيانات EXIF وحدها لا تكفي أبداً. يُخصم
-    فقط عند نجاح الجلب؛ رابط لا يُجلب يرجع 502 بلا خصم."""
-    row = _require_key(x_api_key)
+    فقط عند نجاح الجلب؛ رابط لا يُجلب يرجع 502 بلا خصم. طلب وكيل
+    (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم."""
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
     data, error = tools.fetch_url_bytes(payload.file_url)
     if error:
         raise HTTPException(status_code=502, detail=error)
-    info = _charge_tool(row, "media-check", tools.PRICE_MEDIA_CHECK_CENTS)
+    info = _charge_tool_call(key_row, key_hash, via, "media-check",
+                             tools.PRICE_MEDIA_CHECK_CENTS)
     result = tools.check_media_bytes(data)
     result["billing"] = info
     return result
@@ -1525,12 +1579,12 @@ class LockIn(BaseModel):
     ttl_seconds: int = tools.LOCK_DEFAULT_TTL_S
 
 @app.post("/tools/locks")
-def tool_locks(payload: LockIn,
+def tool_locks(payload: LockIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """أقفال السياق المشترك (1¢ لكل محاولة): acquire يقفل مسار ملف
     (TTL افتراضي 300 ثانية، حد أقصى 3600)؛ release يحرّره — فقط للوكيل
     الذي يملكه. القفل مدعوم بجدول في قاعدة البيانات (لا Redis على
-    الخطة المجانية)."""
+    الخطة المجانية). طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم."""
     if not payload.file_path.strip():
         raise HTTPException(status_code=400, detail="file_path must not be empty")
     if not payload.agent_id.strip():
@@ -1538,13 +1592,14 @@ def tool_locks(payload: LockIn,
     if payload.action not in ("acquire", "release"):
         raise HTTPException(status_code=400,
                             detail="action must be 'acquire' or 'release'")
-    row = _require_key(x_api_key)
-    info = _charge_tool(row, "locks", tools.PRICE_LOCK_CENTS)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    info = _charge_tool_call(key_row, key_hash, via, "locks",
+                             tools.PRICE_LOCK_CENTS)
     if payload.action == "acquire":
-        result = tools.acquire_lock(row["key_hash"], payload.file_path,
+        result = tools.acquire_lock(key_hash, payload.file_path,
                                     payload.agent_id, payload.ttl_seconds)
     else:
-        result = tools.release_lock(row["key_hash"], payload.file_path,
+        result = tools.release_lock(key_hash, payload.file_path,
                                     payload.agent_id)
     result["billing"] = info
     return result
@@ -1554,16 +1609,18 @@ class ProofIn(BaseModel):
     action_details: str
 
 @app.post("/tools/proof")
-def tool_proof(payload: ProofIn,
+def tool_proof(payload: ProofIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """إثبات السلوك (2¢): بصمة SHA-256 للإجراء + وقت UTC + nonce عشوائي،
-    مرتبطة بهاش الإثبات السابق لنفس المفتاح (سلسلة مثل provenance)."""
+    مرتبطة بهاش الإثبات السابق لنفس المفتاح (سلسلة مثل provenance).
+    طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم."""
     if not payload.action_details.strip():
         raise HTTPException(status_code=400,
                             detail="action_details must not be empty")
-    row = _require_key(x_api_key)
-    info = _charge_tool(row, "proof", tools.PRICE_PROOF_CENTS)
-    result = tools.append_proof(row["key_hash"], payload.action_details)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    info = _charge_tool_call(key_row, key_hash, via, "proof",
+                             tools.PRICE_PROOF_CENTS)
+    result = tools.append_proof(key_hash, payload.action_details)
     result["billing"] = info
     return result
 
@@ -1594,11 +1651,14 @@ class SpendIn(BaseModel):
     action: str = "check"  # check | spend
 
 @app.post("/tools/spend")
-def tool_spend(payload: SpendIn,
+def tool_spend(payload: SpendIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """بوابة الإنفاق (1¢ لكل محاولة): check يتحقق فقط، وspend يتحقق
     ويسجّل الإنفاق. مسموح iff current_spent + amount <= max_limit.
-    بلا ميزانية مضبوطة يرجع authorized=false (اضبطها عبر /tools/budget)."""
+    بلا ميزانية مضبوطة يرجع authorized=false (اضبطها عبر /tools/budget).
+    طلب وكيل (RapidAPI/Zyla) يُقبل بلا مفتاح وبلا خصم — لكن ضبط الميزانية
+    نفسه بمفتاح مباشر فقط، فبلا ميزانية مسجلة لهوية السوق يرجع
+    authorized=false."""
     if not payload.agent_id.strip():
         raise HTTPException(status_code=400, detail="agent_id must not be empty")
     if payload.amount_cents <= 0:
@@ -1607,9 +1667,10 @@ def tool_spend(payload: SpendIn,
     if payload.action not in ("check", "spend"):
         raise HTTPException(status_code=400,
                             detail="action must be 'check' or 'spend'")
-    row = _require_key(x_api_key)
-    info = _charge_tool(row, "spend", tools.PRICE_SPEND_CENTS)
-    result = tools.authorize_spend(row["key_hash"], payload.agent_id,
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    info = _charge_tool_call(key_row, key_hash, via, "spend",
+                             tools.PRICE_SPEND_CENTS)
+    result = tools.authorize_spend(key_hash, payload.agent_id,
                                    payload.amount_cents,
                                    record=(payload.action == "spend"))
     result["billing"] = info
@@ -1621,17 +1682,18 @@ class ShadowIn(BaseModel):
     file_url: str | None = None
 
 @app.post("/tools/shadow")
-def tool_shadow(payload: ShadowIn,
+def tool_shadow(payload: ShadowIn, request: Request,
                 x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """اكتشاف الوكلاء غير المرئيين (10¢): يفحص سجلاً نصياً (حتى 500KB)
     أو رابط ملف سجل، بحثاً عن مفاتيح API غير مسجلة واتصالات بنماذج
     لغوية ومضيفات خارجية غير معروفة. الدليل يُقتص لـ 120 حرفاً،
-    والأسرار تُخفى في الدليل نفسه."""
+    والأسرار تُخفى في الدليل نفسه. طلب وكيل (RapidAPI/Zyla) يُقبل
+    بلا مفتاح وبلا خصم."""
     if bool(payload.log_text) == bool(payload.file_url):
         raise HTTPException(
             status_code=400,
             detail="provide exactly one of log_text or file_url")
-    row = _require_key(x_api_key)
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
     if payload.file_url:
         data, error = tools.fetch_url_bytes(payload.file_url)
         if error:
@@ -1643,7 +1705,8 @@ def tool_shadow(payload: ShadowIn,
         raise HTTPException(
             status_code=400,
             detail=f"log too large: max {tools.MAX_LOG_CHARS // 1024}KB")
-    info = _charge_tool(row, "shadow", tools.PRICE_SHADOW_CENTS)
+    info = _charge_tool_call(key_row, key_hash, via, "shadow",
+                             tools.PRICE_SHADOW_CENTS)
     findings = tools.scan_log_text(log_text)
     return {"findings": findings, "findings_count": len(findings),
             "billing": info}
@@ -1671,17 +1734,19 @@ class BrandIn(BaseModel):
     extracted_colors: list[str]
 
 @app.post("/tools/brand")
-def tool_brand(payload: BrandIn,
+def tool_brand(payload: BrandIn, request: Request,
                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """حارس العلامة التجارية (2¢): يقارن الألوان المستخرجة بلوحة
     الشركة المسجلة (مسافة إقليدية في RGB ‏<= 30 تعني مطابقة) ويرجع
-    نسبة توافق 0–100. بلا لوحة مسجلة يرجع 400."""
+    نسبة توافق 0–100. بلا لوحة مسجلة يرجع 400. طلب وكيل (RapidAPI/Zyla)
+    يُقبل بلا مفتاح وبلا خصم — لكن تسجيل اللوحة نفسه بمفتاح مباشر
+    فقط، فبلا لوحة مسجلة لهوية السوق يرجع 400."""
     if not payload.extracted_colors:
         raise HTTPException(
             status_code=400,
             detail="extracted_colors must be a non-empty array of hex colors")
-    row = _require_key(x_api_key)
-    palette = tools.get_palette(row["key_hash"])
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    palette = tools.get_palette(key_hash)
     if palette is None:
         raise HTTPException(
             status_code=400,
@@ -1693,7 +1758,8 @@ def tool_brand(payload: BrandIn,
             tools.parse_hex(color)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    info = _charge_tool(row, "brand", tools.PRICE_BRAND_CENTS)
+    info = _charge_tool_call(key_row, key_hash, via, "brand",
+                             tools.PRICE_BRAND_CENTS)
     result = tools.brand_check(payload.extracted_colors, palette)
     result["billing"] = info
     return result
