@@ -161,6 +161,32 @@ curl -X POST localhost:8000/billing/buy -H 'Content-Type: application/json' \
 
 التخزين: عندما يتوفر `DATABASE_URL` تستخدم الفوترة Postgres (Neon — مجاني ودائم)، وإلا SQLite محلي (`billing.db`) للتطوير. على Render تُضبط `DATABASE_URL` من لوحة التحكم (Environment) بقيمة رابط اتصال Neon — وبهذا تبقى المفاتيح والأرصدة محفوظة عند إعادة النشر.
 
+## برنامج الإحالة — عمولة 30% لمدة 12 شهراً
+
+كل شريك له رمز ورابط إحالة خاص: `https://ai-code-security-gate.onrender.com/?ref=CODE` — صفحة الهبوط تقرأ `?ref=` من الرابط وتحفظه، ونموذج الشراء يرسله مع `POST /billing/buy` (و`POST /billing/topup` يقبل `ref` أيضاً). الشريك يربح **30% من كل ما يدفعه عملاؤه المُحالون خلال أول 12 شهراً من إنشاء مفتاحهم** (تقريب للأسفل بالسنت)، وتُدفع العمولة شهرياً بـ USDC. رمز غير معروف لا يفشل الشراء أبداً — يُتجاهل بصمت.
+
+```bash
+# إنشاء شريك (للمالك فقط — X-Admin-Token)
+curl -X POST localhost:8000/affiliate/create -H 'X-Admin-Token: $ADMIN_TOKEN' \
+  -H 'Content-Type: application/json' -d '{"code": "theo", "name": "Theo Browne"}'
+# -> {"ok": true, "code": "theo", ..., "referral_link": "https://ai-code-security-gate.onrender.com/?ref=theo", "commission_rate_percent": 30, "commission_window_months": 12}
+
+# إنشاء جماعي — ذرّي لكل عنصر: مكرر أو غير صالح لا يمنع البقية
+curl -X POST localhost:8000/affiliate/bulk -H 'X-Admin-Token: $ADMIN_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"affiliates": [{"code": "theo", "name": "Theo Browne"}, {"code": "swyx", "name": "Swyx"}]}'
+# -> {"results": [{"code": "theo", "status": "created", ...}, ...], "created": 2, "skipped_duplicate": 0, "invalid": 0, "total": 2}
+
+# إحصاءات شريك (عامة بالرمز)
+curl 'localhost:8000/affiliate/stats?code=theo'
+# -> {"code": "theo", "referred_customers": 3, "total_paid_cents": 500,
+#     "commission_earned_cents": 150, "commission_paid_cents": 0, "commission_due_cents": 150, ...}
+
+# تسجيل دفعة عمولة بعد تحويل USDC للشريك (للمالك فقط)
+curl -X POST localhost:8000/affiliate/payout -H 'X-Admin-Token: $ADMIN_TOKEN' \
+  -H 'Content-Type: application/json' -d '{"code": "theo", "amount_cents": 150, "tx_hash": "0x..."}'
+```
+
 ## الفحص الجماعي وقائمة العزل والإصلاح التلقائي
 
 أرسل حتى 100 ملف دفعة واحدة إلى `POST /scan/batch` — تُفحص كلها تلقائياً:

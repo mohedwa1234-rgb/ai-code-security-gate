@@ -20,6 +20,14 @@ GET  /provenance  (X-API-Key) -> سجلات الإثبات الخاصة بالم
 GET  /provenance/verify  (X-API-Key) -> التحقق من سلامة سلسلة الإثبات
 POST /webhook/github  {repository, pull_number, files: [{path, content}]}
   -> {verdict, should_block, comment_markdown} — نقطة اعتراض الـ PR
+POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
+  {api_key, tx_hash, ref?} — `ref` رمز شريك إحالة اختياري (عمولة 30%)
+POST /affiliate/create  (X-Admin-Token) {code, name, wallet?} -> شريك + رابط إحالته
+POST /affiliate/bulk  (X-Admin-Token) {affiliates: [{code, name, wallet?}]}
+  -> إنشاء جماعي، ذرّي لكل عنصر (created / skipped-duplicate / invalid)
+GET  /affiliate/stats?code=... -> إحصاءات شريك (عملاء، مدفوعات، عمولة)
+POST /affiliate/payout  (X-Admin-Token) {code, amount_cents, tx_hash}
+  -> تسجيل دفعة عمولة USDC لشريك
 تشغيل: uvicorn gate.api:app --port 8000
 هذه هي نواة خادم MCP لاحقاً: نفس المحرك، واجهة مختلفة.
 """
@@ -34,7 +42,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, report, telemetry, verify
+from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, telemetry, verify
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -114,6 +122,9 @@ def greet(name):
 </div>
 </div>
 
+<h2 data-i18n="refTitle">أحِل وأربح 30%</h2>
+<p data-i18n="refText">شارك رابط إحالتك الخاص (<code id="refLinkExample">/?ref=CODE</code>): تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.</p>
+
 <script>
 const I18N = {
   ar: {
@@ -141,6 +152,8 @@ const I18N = {
     buyError: 'تعذّر التحقق من الدفع — تأكد من رقم العملية وحاول مجدداً.',
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
+    refTitle: 'أحِل وأربح 30%',
+    refText: 'شارك رابط إحالتك الخاص (<code id="refLinkExample">/?ref=CODE</code>): تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
     copyAddr: 'نسخ العنوان',
     copied: 'تم النسخ ✓',
     tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
@@ -180,6 +193,8 @@ const I18N = {
     buyError: 'Could not verify the payment — check the transaction hash and try again.',
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
+    refTitle: 'Refer & earn 30%',
+    refText: 'Share your own referral link (<code id="refLinkExample">/?ref=CODE</code>): you earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
     copyAddr: 'Copy address',
     copied: 'Copied ✓',
     tryTitle: 'Try a scan — 5 free trial scans',
@@ -211,6 +226,7 @@ function applyLang(){
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
   localStorage.setItem('gate-lang', lang);
+  fillRefExample();
   if (typeof updateTryLeft === 'function') updateTryLeft();
 }
 function toggleLang(){ lang = lang === 'ar' ? 'en' : 'ar'; applyLang(); }
@@ -229,6 +245,16 @@ function fallbackCopy(text, done){
   ta.value = text; document.body.appendChild(ta); ta.select();
   try { document.execCommand('copy'); done(); } catch (e) {}
   document.body.removeChild(ta);
+}
+function fillRefExample(){
+  const el = document.getElementById('refLinkExample');
+  if (el) el.textContent = location.origin + '/?ref=CODE';
+}
+function captureRef(){
+  try {
+    const q = new URLSearchParams(location.search).get('ref');
+    if (q) localStorage.setItem('gate-ref', q.trim().toLowerCase());
+  } catch (e) {}
 }
 function fillWallet(){
   const payTo = document.getElementById('payTo');
@@ -249,7 +275,8 @@ async function buyKey(){
   msg.textContent = I18N[lang].buyWorking;
   try {
     const r = await fetch('/billing/buy', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({tx_hash: tx, name: name || undefined})});
+      body: JSON.stringify({tx_hash: tx, name: name || undefined,
+        ref: localStorage.getItem('gate-ref') || undefined})});
     const d = await r.json();
     if (!r.ok) {
       const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].buyError;
@@ -299,6 +326,7 @@ async function scanTry(){
     updateTryLeft();
   } catch (e) { verdictEl.textContent = I18N[lang].tryError; }
 }
+captureRef();
 fillWallet();
 applyLang();
 </script>
@@ -906,6 +934,7 @@ class KeyCreateIn(BaseModel):
 class TopupIn(BaseModel):
     api_key: str
     tx_hash: str
+    ref: str | None = None
 
 @app.post("/billing/key")
 def create_api_key(payload: KeyCreateIn,
@@ -940,12 +969,16 @@ def topup(payload: TopupIn):
     result = billing.apply_topup(row["id"], payload.tx_hash)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+    if payload.ref:
+        _record_referral(payload.ref, row["key_hash"], "topup",
+                         result["credited_cents"], payload.tx_hash)
     return result
 
 
 class BuyIn(BaseModel):
     tx_hash: str
     name: str | None = None
+    ref: str | None = None
 
 @app.post("/billing/buy")
 def buy_key(payload: BuyIn):
@@ -963,6 +996,10 @@ def buy_key(payload: BuyIn):
     result = billing.apply_purchase(tx, payload.name)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+    if payload.ref:
+        _record_referral(payload.ref,
+                         billing._hash_key(result["api_key"]), "buy",
+                         result["amount_cents"], tx)
     return {"api_key": result["api_key"], "key_id": result["key_id"],
             "name": result["name"], "amount_cents": result["amount_cents"],
             "credited_cents": result["credited_cents"],
@@ -971,6 +1008,122 @@ def buy_key(payload: BuyIn):
             "free_scans_left": result["free_scans_left"],
             "price_cents": result["price_cents"],
             "warning": "Save this key now — it will not be shown again."}
+
+
+# ---- Referrals: برنامج الإحالة — عمولة 30% لمدة 12 شهراً ----
+
+def _record_referral(ref: str, key_hash: str, kind: str, amount_cents: int,
+                     tx_hash: str) -> None:
+    """سجّل عمولة إحالة بعد دفعة ناجحة — لا تفشل الشراء أبداً إن تعذّر
+    التسجيل؛ رمز غير معروف يُتجاهل بصمت."""
+    try:
+        referrals.record_payment(tx_hash, ref, key_hash, kind, amount_cents)
+    except Exception:
+        logger.warning("referral recording failed for ref=%s kind=%s",
+                       ref, kind, exc_info=True)
+
+
+def _require_admin(x_admin_token: str | None) -> None:
+    if not ADMIN_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="admin is not configured: ADMIN_TOKEN is not set")
+    if x_admin_token != ADMIN_TOKEN:
+        raise HTTPException(status_code=401, detail="invalid admin token")
+
+
+class AffiliateCreateIn(BaseModel):
+    code: str
+    name: str
+    wallet: str | None = None
+
+@app.post("/affiliate/create")
+def create_affiliate(payload: AffiliateCreateIn,
+                     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """أنشئ شريك إحالة — للمالك فقط (X-Admin-Token). الرمز أحرف صغيرة
+    وأرقام وشرطة/شرطة سفلية فقط. يرجع رابط الإحالة الخاص بالشريك."""
+    _require_admin(x_admin_token)
+    try:
+        aff = referrals.create_affiliate(payload.code, payload.name,
+                                         payload.wallet)
+    except referrals.DuplicateCodeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except referrals.InvalidCodeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, **aff,
+            "referral_link": referrals.referral_link(aff["code"]),
+            "commission_rate_percent": referrals.COMMISSION_RATE_PERCENT,
+            "commission_window_months": referrals.COMMISSION_WINDOW_MONTHS}
+
+
+class AffiliateBulkItem(BaseModel):
+    code: str | None = None
+    name: str | None = None
+    wallet: str | None = None
+
+class AffiliateBulkIn(BaseModel):
+    affiliates: list[AffiliateBulkItem]
+
+@app.post("/affiliate/bulk")
+def bulk_create_affiliates(payload: AffiliateBulkIn,
+                           x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """أنشئ عدة شركاء دفعة واحدة — للمالك فقط (X-Admin-Token). ذرّي لكل
+    عنصر لا للكل: عنصر سيئ (مكرر أو رمز غير صالح) لا يمنع بقية العناصر.
+    يرجع نتيجة كل عنصر: created / skipped-duplicate / invalid (مع السبب)."""
+    _require_admin(x_admin_token)
+    results = []
+    created = skipped = invalid = 0
+    for item in payload.affiliates:
+        raw_code = (item.code or "").strip()
+        try:
+            aff = referrals.create_affiliate(item.code, item.name, item.wallet)
+            results.append({"code": aff["code"], "name": aff["name"],
+                            "status": "created", "reason": None,
+                            "referral_link": referrals.referral_link(aff["code"])})
+            created += 1
+        except referrals.DuplicateCodeError as e:
+            results.append({"code": raw_code.lower() or None,
+                            "name": item.name, "status": "skipped-duplicate",
+                            "reason": str(e)})
+            skipped += 1
+        except referrals.InvalidCodeError as e:
+            results.append({"code": raw_code or None, "name": item.name,
+                            "status": "invalid", "reason": str(e)})
+            invalid += 1
+    return {"results": results, "created": created,
+            "skipped_duplicate": skipped, "invalid": invalid,
+            "total": len(results)}
+
+
+@app.get("/affiliate/stats")
+def get_affiliate_stats(code: str = Query(...)):
+    """إحصاءات شريك برمزه (عامة بالرمز): عملاء محالون، مدفوعات، عمولة
+    مكتسبة/مدفوعة/مستحقة. 404 إن لم يكن الرمز معروفاً."""
+    stats = referrals.affiliate_stats(code)
+    if stats is None:
+        raise HTTPException(status_code=404, detail="unknown affiliate code")
+    return stats
+
+
+class AffiliatePayoutIn(BaseModel):
+    code: str
+    amount_cents: int
+    tx_hash: str
+
+@app.post("/affiliate/payout")
+def create_affiliate_payout(payload: AffiliatePayoutIn,
+                            x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """سجّل دفعة عمولة لشريك بعد تحويل USDC له — للمالك فقط
+    (X-Admin-Token). يرفض مبلغاً يتجاوز المستحق أو رقم عملية مسجلاً من قبل."""
+    _require_admin(x_admin_token)
+    try:
+        payout = referrals.record_payout(payload.code, payload.amount_cents,
+                                         payload.tx_hash)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="unknown affiliate code")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, **payout}
 
 
 # ---- MCP over HTTP on the same service: الوكلاء يتصلون بـ /mcp ----
