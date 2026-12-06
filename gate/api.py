@@ -25,6 +25,22 @@ GET  /provenance  (X-API-Key) -> سجلات الإثبات الخاصة بالم
 GET  /provenance/verify  (X-API-Key) -> التحقق من سلامة سلسلة الإثبات
 POST /webhook/github  {repository, pull_number, files: [{path, content}]}
   -> {verdict, should_block, comment_markdown} — نقطة اعتراض الـ PR
+POST /webhook/github/bot  {repository, pull_number, ...} -> بوت PR تلقائي:
+  يجلب ملفات الـ PR، يفحصها، ينشر تعليقاً بالحكم، وعند اكتمال أي دورة
+  إصلاح يفتح PR إصلاح (يتطلب GITHUB_BOT_TOKEN على الخادم؛ دورات الإصلاح
+  تُخصم 25 سنت من مفتاح API يقدّمه مالك المستودع؛ dry_run=true بلا مكالمات
+  GitHub وبلا خصم)
+POST /mcp/firewall/inspect  {message} -> فحص لحظي لرسالة MCP واحدة
+  (طلب tools/call أو رد tools/list) — 5 سنت لكل رسالة مفحوصة
+POST /mcp/firewall/proxy  {upstream_url, message} -> وكيل حي: يفحص الطلب،
+  يرسله إلى خادم MCP المنبع، يفحص الرد — 5 سنت لكل مكالمة (يحظر FAIL
+  في أي من الاتجاهين). يفحص الحركة فقط — ليس Sandbox.
+POST /attest/mint  {repository, commit, files} (X-API-Key) -> ختم توثيق
+  موقَّع HMAC بعد فحص PASS (5 سنت/ملف مثل /scan) — يتطلب ATTEST_SIGNING_KEY
+GET  /attest/verify?token=... -> تحقق عام من إثبات (بلا مفتاح)
+GET  /attest/lookup?repository=...&commit=... -> أحدث إثبات لمستودع+commit
+GET  /attest/badge?token=... -> شارة SVG للتضمين في README (خضراء PASS /
+  رمادية not verified) — الختم يوثّق فحصاً في لحظة ما، وليس ضماناً مستقبلياً
 POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
   {api_key, tx_hash, ref?} — `ref` رمز شريك إحالة اختياري (عمولة 30%)
 POST /affiliate/create  (X-Admin-Token) {code, name, wallet?} -> شريك + رابط إحالته
@@ -44,11 +60,13 @@ import logging
 import os
 from datetime import datetime, timezone
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import billing, dashboard, detectors, fixer, mcp_shield, provenance, referrals, report, store, telemetry, tools, verify
+from . import (assurance, attest, billing, dashboard, detectors, fixer,
+               github_bot, mcp_firewall, mcp_shield, provenance, referrals,
+               report, store, telemetry, tools)
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -1234,77 +1252,41 @@ def fix_batch(payload: BatchFixIn, request: Request,
                           "note": "fixer quota exhausted — try again later, no charge"})
             continue
         findings = f.findings if f.findings is not None else _scan_text(f.path, f.content)
-        verdict = decide(findings, policy)["verdict"]
-        if verdict == "PASS" and not findings:
+        # الدورة المكتملة نفسها (gate/assurance.py) — يشاركها بوت GitHub.
+        try:
+            result = assurance.run_assurance_cycle(
+                f.path, f.content, findings, policy,
+                key_id=(key_row["id"] if key_row else None),
+                via_proxy=via_proxy)
+        except fixer.FixerQuotaExhausted:
+            quota_hit = True
+            still.append({"path": f.path,
+                          "verdict": decide(findings, policy)["verdict"],
+                          "findings": findings,
+                          "note": "fixer quota exhausted — try again later, no charge"})
+            continue
+        if result["status"] == "clean":
             fixed.append({"path": f.path, "content": f.content,
                           "note": "already clean — no fix needed, no charge"})
             continue
-        try:
-            fixed_content = fixer.fix_code(f.path, f.content, findings)
-        except fixer.FixerQuotaExhausted:
-            quota_hit = True
-            still.append({"path": f.path, "verdict": verdict, "findings": findings,
-                          "note": "fixer quota exhausted — try again later, no charge"})
+        if result["status"] == "still":
+            entry = {"path": f.path, "verdict": result["verdict"],
+                     "findings": result["findings"], "note": result["note"]}
+            if "detected_by" in result:
+                entry["detected_by"] = result["detected_by"]
+            if "verified_by" in result:
+                entry["verified_by"] = result["verified_by"]
+            still.append(entry)
             continue
-        if fixed_content is None:
-            still.append({"path": f.path, "verdict": verdict, "findings": findings,
-                          "note": "auto-fix did not produce a usable fix — kept in "
-                                  "quarantine, no charge"})
-            continue
-        # (أ) إعادة فحص كاملة بالمحرك
-        new_verdict, new_findings = _scan_one(f.path, fixed_content, policy)
-        if new_verdict != "PASS":
-            still.append({"path": f.path, "verdict": new_verdict,
-                          "findings": new_findings,
-                          "note": "fixed code still has findings on re-scan — kept in "
-                                  "quarantine, no charge"})
-            continue
-        # (ب) تحقق مزدوج مستقل — بأداة/طريقة مختلفة عن التي اكتشفت الثغرة
-        detected_by = sorted({("builtin-engine" if x.get("engine") == "builtin"
-                               else str(x.get("engine", "builtin")))
-                              for x in findings})
-        verification = verify.verify_fixed(f.path, fixed_content, findings)
-        verified_by = ["builtin-engine"] + [v for v in verification["verified_by"]
-                                            if v != "builtin-engine"]
-        if not verification["ok"]:
-            failed_rules = ", ".join(x["rule_id"] for x in verification["failures"])
-            still.append({"path": f.path, "verdict": "FAIL",
-                          "findings": new_findings,
-                          "note": ("independent verification failed — these original "
-                                   f"rules are still present: {failed_rules}. "
-                                   "Kept in quarantine, no charge"),
-                          "detected_by": detected_by,
-                          "verified_by": verified_by})
-            continue
-        # الدورة مكتملة: خصم ثم سجل إثبات (هاش متسلسل، إلحاق فقط)
-        sha_before = hashlib.sha256(f.content.encode()).hexdigest()
-        sha_after = hashlib.sha256(fixed_content.encode()).hexdigest()
-        if not via_proxy:
-            try:
-                billing.charge_cents(key_row["id"], price, endpoint="fix")
-            except billing.InsufficientBalance:
-                still.append({"path": f.path, "verdict": "FAIL",
-                              "findings": new_findings,
-                              "note": "charge failed (balance changed during the batch) — "
-                                      "kept in quarantine, no charge"})
-                continue
-            charged_total += price
+        # الدورة مكتملة: الخصم وسجل الإثبات تمّا داخل run_assurance_cycle.
+        charged_total += result["charged_cents"]
         files_charged += 1
-        try:
-            record = provenance.append_record(
-                key_row["id"] if key_row else 0, f.path, sha_before, sha_after,
-                [x.get("rule_id") for x in findings if x.get("rule_id")],
-                detected_by, verified_by, price)
-            prov_id, prov_hash = record["id"], record["record_hash"]
-        except Exception:
-            logger.warning("provenance record failed for %s", f.path)
-            prov_id, prov_hash = None, None
-        fixed.append({"path": f.path, "content": fixed_content,
-                      "detected_by": detected_by,
-                      "verified_by": verified_by,
+        fixed.append({"path": f.path, "content": result["content"],
+                      "detected_by": result["detected_by"],
+                      "verified_by": result["verified_by"],
                       "cycle_price_cents": price,
-                      "provenance_record_id": prov_id,
-                      "provenance_record_hash": prov_hash})
+                      "provenance_record_id": result["provenance_record_id"],
+                      "provenance_record_hash": result["provenance_record_hash"]})
         if not via_proxy:
             telemetry.record_cycle_completed(key_row["id"], f.path)
     if via_proxy:
@@ -1368,6 +1350,121 @@ def github_webhook(payload: GitHubWebhookIn):
         "pull_number": payload.pull_number,
         "comment_markdown": report.to_markdown(scan_report),
     }
+
+
+# ---- بوت GitHub التلقائي: يفحص الـ PR، يعلّق، ويفتح PR إصلاح ----
+
+class GitHubBotIn(BaseModel):
+    repository: str | dict | None = None
+    pull_number: int | None = None
+    pull_request: dict | None = None
+    action: str | None = None
+    head_sha: str | None = None
+    base_ref: str | None = None
+    auto_fix: bool = True
+    dry_run: bool = False
+    files: list[FileIn] = []
+    api_key: str | None = None
+
+
+@app.post("/webhook/github/bot")
+def github_bot_webhook(payload: GitHubBotIn, request: Request,
+                       x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """بوت PR تلقائي — يجلب ملفات الـ PR من GitHub، يفحصها، ينشر تعليقاً
+    بالحكم، وعند اكتمال أي دورة إصلاح يفتح PR إصلاح بالملفات المُصلحة.
+    يقبل شكل حدث GitHub الحقيقي ({repository: {full_name}, pull_request:
+    {number, head: {sha}, base: {ref}}}) أو الشكل المبسط ({repository:
+    "owner/repo", pull_number, head_sha, base_ref}).
+    - بلا GITHUB_BOT_TOKEN على الخادم يرجع 503 مع تعليمات الإعداد.
+    - فحص الـ PR نفسه مجاني (نقطة اعتراض مثل /webhook/github)؛ دورات
+      الإصلاح تُخصم 25 سنت من مفتاح API (ترويسة X-API-Key أو حقل api_key).
+      بلا مفتاح: التعليق يذكر أن الإصلاح متاح، ولا يُفتح PR إصلاح.
+    - dry_run=true: يفحص الملفات المرسلة فقط، ويبني التعليق، بلا مكالمات
+      GitHub وبلا خصم — ويقول ما الذي كان سيفعله."""
+    repo = payload.repository
+    pr_number = payload.pull_number
+    head_sha = payload.head_sha
+    base_ref = payload.base_ref or "main"
+    if isinstance(repo, dict):
+        repo = repo.get("full_name")
+    if payload.pull_request:
+        pr = payload.pull_request
+        pr_number = pr_number or pr.get("number")
+        head = pr.get("head") or {}
+        head_sha = head_sha or head.get("sha")
+        base = pr.get("base") or {}
+        base_ref = payload.base_ref or base.get("ref") or "main"
+    if not repo or not pr_number:
+        raise HTTPException(
+            status_code=400,
+            detail="repository and pull_number are required")
+    if not github_bot._REPO_RE.match(repo):
+        raise HTTPException(status_code=400,
+                            detail=f"invalid repository name: {repo!r}")
+
+    policy = load_policy()
+    if payload.dry_run:
+        findings: list[dict] = []
+        for f in payload.files:
+            findings.extend(_scan_text(f.path, f.content))
+        decision = decide(findings, policy)
+        verdict = decision["verdict"]
+        would_fix = (verdict != "PASS" and payload.auto_fix
+                     and fixer.is_configured())
+        comment = github_bot.build_bot_comment(
+            repo, pr_number, verdict, decision["counts"],
+            decision["secrets"], findings, len(payload.files),
+            {"fixed_count": 0,
+             "note": "dry run — no fix PR opened"} if verdict != "PASS" else None)
+        return {
+            "dry_run": True,
+            "verdict": verdict,
+            "should_block": verdict == "FAIL",
+            "counts": decision["counts"],
+            "secrets": decision["secrets"],
+            "files_scanned": len(payload.files),
+            "findings": findings,
+            "comment_markdown": comment,
+            "would_post_comment": True,
+            "would_open_fix_pr": would_fix,
+            "note": "dry run — no GitHub calls, no charges",
+        }
+
+    token = github_bot.bot_token()
+    if token is None:
+        raise HTTPException(status_code=503, detail=github_bot.SETUP_HINT)
+    if payload.action and payload.action not in (
+            "opened", "synchronize", "reopened", "ready_for_review"):
+        return {"action_ignored": payload.action,
+                "verdict": None, "repository": repo,
+                "pull_number": pr_number,
+                "note": "bot only acts on opened/synchronize/reopened events"}
+    key = x_api_key or payload.api_key
+    key_row = None
+    if key:
+        key_row = billing.verify_key(key)
+        if key_row is None:
+            raise HTTPException(status_code=401, detail="invalid API key")
+    if not head_sha:
+        try:
+            pr_data = github_bot._gh(
+                "GET", f"/repos/{repo}/pulls/{pr_number}", token) or {}
+        except github_bot.GitHubBotError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+        head_sha = ((pr_data.get("head") or {}).get("sha"))
+        base_ref = ((pr_data.get("base") or {}).get("ref")) or base_ref
+    if not head_sha:
+        raise HTTPException(status_code=502,
+                            detail="could not determine PR head sha")
+    try:
+        result = github_bot.process_pull_request(
+            repo, pr_number, head_sha, base_ref, token,
+            files=([{"path": f.path, "content": f.content}
+                    for f in payload.files] if payload.files else None),
+            key_row=key_row, auto_fix=payload.auto_fix)
+    except github_bot.GitHubBotError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return result
 
 
 # ---- MCP Shield: فحص تكوين MCP قبل اتصال الوكيل بأي خادم خارجي ----
@@ -1434,6 +1531,70 @@ def scan_mcp(payload: McpScanIn, request: Request,
     }
 
 
+# ---- جدار MCP الحي: فحص لحظي أثناء التشغيل (Runtime) ----
+
+class FirewallInspectIn(BaseModel):
+    message: dict
+
+
+@app.post("/mcp/firewall/inspect")
+def firewall_inspect(payload: FirewallInspectIn, request: Request,
+                     x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """افحص رسالة MCP واحدة لحظياً — طلب tools/call (وسائطه) أو رد
+    tools/list / initialize (أوصاف الأدوات) أو رد tools/call (محتواه).
+    الحكم PASS / WARN / FAIL بنفس سياسة البوابة؛ FAIL يعني "احظرها".
+    السعر 5 سنت لكل رسالة مفحوصة (تُخصم سواء حُظرت أم مرّت — الفحص نفسه
+    هو الخدمة). يتطلب X-API-Key (401 بدونه، 402 برصيد غير كافٍ)؛ طلبات
+    الأسواق الوكيلة (RapidAPI/Zyla) بلا مفتاح وبلا خصم."""
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    _charge_tool_call(key_row, key_hash, via, "mcp-firewall",
+                      mcp_firewall.PRICE_PER_INSPECT_CENTS)
+    result = mcp_firewall.inspect_message(payload.message)
+    return {
+        **result,
+        "price_cents": mcp_firewall.PRICE_PER_INSPECT_CENTS,
+        "billing": ({"via": via, "charged_cents": 0,
+                     "note": f"billed by {via}"} if via else
+                    {"charged_cents": mcp_firewall.PRICE_PER_INSPECT_CENTS}),
+        "note": ("Live traffic inspection only: it checks messages as they "
+                 "pass — it is NOT a sandbox. A malicious server can still "
+                 "return content that passes text checks."),
+        "note_ar": ("فحص لحظي للحركة فقط: يفحص الرسائل وهي تمر — وليس "
+                    "Sandbox. خادم خبيث قد يرد بمحتوى يمر من الفحوصات "
+                    "النصية."),
+    }
+
+
+class FirewallProxyIn(BaseModel):
+    upstream_url: str
+    message: dict
+
+
+@app.post("/mcp/firewall/proxy")
+def firewall_proxy(payload: FirewallProxyIn, request: Request,
+                   x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """الوكيل الحي الكامل: افحص طلب MCP، أرسله إلى خادم المنبع، افحص
+    الرد — FAIL في أي اتجاه يحظر الرسالة (الطلب لا يُرسَل، والرد المسموم
+    لا يصل إلى الوكيل). السعر 5 سنت لكل مكالمة (يشمل فحص الطلب والرد).
+    خطأ المنبع (تعذّر الوصول / رد غير JSON) يرجع 502. يتطلب X-API-Key؛
+    طلبات الأسواق الوكيلة بلا مفتاح وبلا خصم."""
+    key_row, key_hash, via = _tool_caller(request, x_api_key)
+    _charge_tool_call(key_row, key_hash, via, "mcp-firewall",
+                      mcp_firewall.PRICE_PER_INSPECT_CENTS)
+    try:
+        result = mcp_firewall.proxy_message(payload.upstream_url,
+                                            payload.message)
+    except mcp_firewall.FirewallUpstreamError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    result["price_cents"] = mcp_firewall.PRICE_PER_INSPECT_CENTS
+    result["billing"] = ({"via": via, "charged_cents": 0,
+                          "note": f"billed by {via}"} if via else
+                         {"charged_cents": mcp_firewall.PRICE_PER_INSPECT_CENTS})
+    result["note"] = ("Live traffic inspection only — NOT a sandbox.")
+    result["note_ar"] = "فحص لحظي للحركة فقط — وليس Sandbox."
+    return result
+
+
 # ---- Provenance: سلسلة أدلة الكود المُصلح (إلحاق فقط، مرتبطة بالهاش) ----
 
 @app.get("/provenance")
@@ -1453,6 +1614,118 @@ def verify_provenance(x_api_key: str | None = Header(default=None, alias="X-API-
     لأي سجل يكسر السلسلة ويظهر هنا."""
     row = _require_key(x_api_key)
     return provenance.verify_chain(row["id"])
+
+
+# ---- ختم التوثيق — "Verified by the Gate" (HMAC) ----
+
+class AttestMintIn(BaseModel):
+    repository: str
+    commit: str
+    files: list[FileIn] = []
+
+
+@app.post("/attest/mint")
+def attest_mint(payload: AttestMintIn, request: Request,
+                x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """أصدر ختم توثيق موقَّعاً (HMAC) لمستودع + commit بعد فحص PASS.
+    يفحص الملفات المرسلة (5 سنت/ملف مثل /scan — الفحوصات المجانية تنطبق)،
+    فإن لم يكن الحكم PASS يرجع 400 بلا إصدار. بلا ATTEST_SIGNING_KEY على
+    الخادم يرجع 503 مع تعليمات الإعداد — قبل أي خصم. يرجع الرمز ورابطي
+    التحقق والشارة وMarkdown جاهزاً للصق في README."""
+    repository = (payload.repository or "").strip()
+    commit = (payload.commit or "").strip()
+    if not repository or not commit:
+        raise HTTPException(status_code=400,
+                            detail="repository and commit are required")
+    if not payload.files:
+        raise HTTPException(
+            status_code=400,
+            detail="files are required: the attestation attests a scan of these files")
+    if not attest._signing_key():
+        raise HTTPException(status_code=503, detail=attest.SETUP_HINT)
+    via = _marketplace_via(request)
+    key_row = None if via else _require_key(x_api_key)
+    policy = load_policy()
+    files_sha256: dict[str, str] = {}
+    findings: list[dict] = []
+    for f in payload.files:
+        if len(f.content) > MAX_FILE_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"file too large ({len(f.content)} chars > "
+                       f"{MAX_FILE_CHARS}): {f.path}")
+        if not via:
+            try:
+                billing.charge(key_row["id"], endpoint="attest/mint")
+            except billing.InsufficientBalance as e:
+                raise HTTPException(
+                    status_code=402,
+                    detail=billing.payment_instructions(e.balance_cents,
+                                                        e.free_scans_left))
+        files_sha256[f.path] = hashlib.sha256(f.content.encode()).hexdigest()
+        findings.extend(_scan_text(f.path, f.content))
+    decision = decide(findings, policy)
+    if decision["verdict"] != "PASS":
+        raise HTTPException(status_code=400, detail={
+            "error": "scan_not_pass",
+            "message": "cannot attest a scan that is not PASS",
+            "verdict": decision["verdict"],
+            "counts": decision["counts"],
+            "findings": findings,
+        })
+    try:
+        record = attest.mint_attestation(
+            key_row["id"] if key_row else 0, repository, commit, "PASS",
+            files_sha256, decision["counts"])
+    except attest.AttestNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    base = str(request.base_url).rstrip("/")
+    verify_url = f"{base}/attest/verify?token={record['token']}"
+    badge_url = f"{base}/attest/badge?token={record['token']}"
+    return {
+        "token": record["token"],
+        "repository": repository,
+        "commit": commit,
+        "verdict": "PASS",
+        "issued_at": record["issued_at"],
+        "files_sha256": files_sha256,
+        "counts": decision["counts"],
+        "verify_url": verify_url,
+        "badge_url": badge_url,
+        "badge_markdown": f"[![Verified by the Gate]({badge_url})]({verify_url})",
+        "honest_note": ("This badge attests a scan result at a point in time "
+                        "— it is not a guarantee of future safety."),
+        "honest_note_ar": ("هذا الختم يوثّق نتيجة فحص في لحظة زمنية محددة — "
+                           "وليس ضماناً لأمان مستقبلي."),
+    }
+
+
+@app.get("/attest/verify")
+def attest_verify(token: str = Query(...)):
+    """تحقق عام من رمز إثبات (بلا مفتاح): يتحقق من توقيع HMAC ووجود
+    الإثبات في قاعدة البيانات — يرجع {valid, repository, commit,
+    verdict, issued_at, files_sha256, counts} أو {valid: false, reason}."""
+    return attest.verify_token(token)
+
+
+@app.get("/attest/lookup")
+def attest_lookup(repository: str = Query(...), commit: str = Query(...)):
+    """أحدث إثبات لمستودع + commit (بلا مفتاح) — أو 404."""
+    record = attest.lookup_attestation(repository, commit)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="no attestation for this repository+commit")
+    return record
+
+
+@app.get("/attest/badge")
+def attest_badge(token: str = Query(...)):
+    """شارة SVG للتضمين في README (بلا مفتاح): خضراء PASS عند إثبات
+    صالح، رمادية "not verified" عند غير ذلك."""
+    result = attest.verify_token(token)
+    svg = attest.badge_svg(result["valid"], result.get("verdict"))
+    return Response(content=svg, media_type="image/svg+xml")
 
 
 # ---- Agent Tools Suite: تسع أدوات للوكلاء (gate/tools.py) ----
