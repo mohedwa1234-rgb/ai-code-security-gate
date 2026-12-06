@@ -41,6 +41,24 @@ from fastmcp.server.dependencies import get_http_headers
 from gate import billing, detectors, mcp_shield, tools
 from gate.policy import decide, load_policy
 
+from mcp.types import ToolAnnotations
+
+
+def _ann(read_only: bool, destructive: bool = False, idempotent: bool = False,
+         open_world: bool = False) -> ToolAnnotations:
+    """ترويسات أداة MCP — صادقة عن أثر الاستدعاء.
+
+    لا توجد أداة read-only فعلاً هنا: كل استدعاء إما يخصم سنتات من رصيد
+    المفتاح وإما يكتب حالة (ذاكرة، قفل، إثبات، ضمان، ميزانية) — حتى أدوات
+    القراءة والفحص تخصم من الرصيد، لذلك readOnlyHint=false للجميع.
+    destructiveHint=false للجميع: لا أداة تحذف بيانات أو ملفات المستخدم.
+    idempotent=true فقط لأدوات الضبط المجانية التي تعيد كتابة الحالة نفسها
+    (الميزانية ولوحة الألوان). openWorld=true فقط للأدوات التي قد تجلب
+    محتوى من رابط خارجي (media_check و shadow_scan عبر file_url).
+    """
+    return ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive,
+                           idempotentHint=idempotent, openWorldHint=open_world)
+
 mcp = FastMCP("ai-code-security-gate")
 
 GATE_API_URL = os.environ.get("GATE_API_URL", "").rstrip("/")
@@ -109,7 +127,7 @@ def _billing_line(info: dict) -> str:
             f"(then ${billing.PRICE_PER_SCAN_CENTS / 100:.2f} per scan)")
 
 
-@mcp.tool
+@mcp.tool(title="Scan Code", annotations=_ann(False))
 def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     """Scan one code file before writing, committing, or merging it.
 
@@ -215,7 +233,7 @@ def _tool_json(payload: dict, info: dict | None = None) -> str:
     return text
 
 
-@mcp.tool
+@mcp.tool(title="Prompt Security & PII Gate", annotations=_ann(False))
 def prompt_gate(text: str, api_key: str | None = None) -> str:
     """Redact PII/secrets from a prompt and block prompt-injection phrases.
     Costs 1¢ per check. Returns sanitized_text, blocked, matched_phrase."""
@@ -228,7 +246,7 @@ def prompt_gate(text: str, api_key: str | None = None) -> str:
     return _tool_json(tools.sanitize_prompt(text), info)
 
 
-@mcp.tool
+@mcp.tool(title="Store Agent Memory", annotations=_ann(False))
 def memory_store(project_id: str, memory_content: str,
                  api_key: str | None = None) -> str:
     """Store a memory for a project (isolated per API key). Costs 2¢."""
@@ -243,7 +261,7 @@ def memory_store(project_id: str, memory_content: str,
                        "project_id": project_id}, info)
 
 
-@mcp.tool
+@mcp.tool(title="Retrieve Agent Memory", annotations=_ann(False))
 def memory_retrieve(project_id: str, query: str | None = None,
                     api_key: str | None = None) -> str:
     """Retrieve a project's memories for this key (newest first, max 20;
@@ -259,7 +277,7 @@ def memory_retrieve(project_id: str, query: str | None = None,
                        "project_id": project_id}, info)
 
 
-@mcp.tool
+@mcp.tool(title="Create Escrow", annotations=_ann(False))
 def escrow_create(agent_id: str, amount_cents: int,
                   api_key: str | None = None) -> str:
     """Create a simulated escrow (Pending) for an agent. Free — no per-call
@@ -275,7 +293,7 @@ def escrow_create(agent_id: str, amount_cents: int,
     return _tool_json({**created, "price_cents": 0})
 
 
-@mcp.tool
+@mcp.tool(title="Release Escrow", annotations=_ann(False))
 def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
     """Release a Pending escrow: records a 1% commission on the released
     amount (the price) and adds a positive reputation point to the agent.
@@ -292,7 +310,7 @@ def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
                        "price_cents": released["commission_cents"]})
 
 
-@mcp.tool
+@mcp.tool(title="Check Media Provenance", annotations=_ann(False, open_world=True))
 def media_check(file_url: str, api_key: str | None = None) -> str:
     """Check an image URL for a C2PA/JUMBF signature. Costs 5¢ on a
     successful fetch. Only C2PA counts as authentic — EXIF alone never does."""
@@ -308,7 +326,7 @@ def media_check(file_url: str, api_key: str | None = None) -> str:
     return _tool_json(tools.check_media_bytes(data), info)
 
 
-@mcp.tool
+@mcp.tool(title="Acquire Context Lock", annotations=_ann(False))
 def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
                  api_key: str | None = None) -> str:
     """Acquire a DB-backed lock on a file path (TTL 1–3600s, default 300).
@@ -323,7 +341,7 @@ def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
     return _tool_json(result, info)
 
 
-@mcp.tool
+@mcp.tool(title="Release Context Lock", annotations=_ann(False))
 def release_lock(file_path: str, agent_id: str,
                  api_key: str | None = None) -> str:
     """Release a lock — only the agent holding it can release it.
@@ -338,7 +356,7 @@ def release_lock(file_path: str, agent_id: str,
     return _tool_json(result, info)
 
 
-@mcp.tool
+@mcp.tool(title="Create Behavior Proof", annotations=_ann(False))
 def create_proof(action_details: str, api_key: str | None = None) -> str:
     """Create a hash-chained SHA-256 proof of an agent action (chained to
     the key's previous proof). Costs 2¢. Returns proof_hash + timestamp."""
@@ -351,7 +369,7 @@ def create_proof(action_details: str, api_key: str | None = None) -> str:
     return _tool_json(tools.append_proof(row["key_hash"], action_details), info)
 
 
-@mcp.tool
+@mcp.tool(title="Set Agent Budget", annotations=_ann(False, idempotent=True))
 def set_budget(agent_id: str, max_limit_cents: int,
                api_key: str | None = None) -> str:
     """Set or update a per-agent spending budget (cents). Free — this is
@@ -366,7 +384,7 @@ def set_budget(agent_id: str, max_limit_cents: int,
     return _tool_json(result)
 
 
-@mcp.tool
+@mcp.tool(title="Check Agent Spending", annotations=_ann(False))
 def spend_check(agent_id: str, amount_cents: int, reason: str = "",
                 api_key: str | None = None) -> str:
     """Authorize-only spend check against the agent's budget (no recording).
@@ -382,7 +400,7 @@ def spend_check(agent_id: str, amount_cents: int, reason: str = "",
     return _tool_json(result, info)
 
 
-@mcp.tool
+@mcp.tool(title="Record Agent Spending", annotations=_ann(False))
 def spend_record(agent_id: str, amount_cents: int, reason: str = "",
                  api_key: str | None = None) -> str:
     """Authorize AND record spending against the agent's budget.
@@ -398,7 +416,7 @@ def spend_record(agent_id: str, amount_cents: int, reason: str = "",
     return _tool_json(result, info)
 
 
-@mcp.tool
+@mcp.tool(title="Scan for Shadow Agents", annotations=_ann(False, open_world=True))
 def shadow_scan(log_text: str | None = None, file_url: str | None = None,
                 api_key: str | None = None) -> str:
     """Scan logs for unregistered API keys, LLM endpoint calls and unknown
@@ -424,7 +442,7 @@ def shadow_scan(log_text: str | None = None, file_url: str | None = None,
                       info)
 
 
-@mcp.tool
+@mcp.tool(title="Set Brand Palette", annotations=_ann(False, idempotent=True))
 def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
     """Register your company's brand palette (hex colors, e.g. #1A2B3C).
     Free — this is configuration, not a metered call."""
@@ -438,7 +456,7 @@ def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
     return _tool_json(result)
 
 
-@mcp.tool
+@mcp.tool(title="Check Brand Colors", annotations=_ann(False))
 def brand_check(extracted_colors: list[str], api_key: str | None = None) -> str:
     """Score extracted colors against your registered palette (RGB distance
     <= 30 counts as a match). Costs 2¢. Register a palette first with

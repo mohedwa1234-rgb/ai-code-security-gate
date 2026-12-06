@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="AI Code Security Gate">
+  <rect width="128" height="128" rx="26" fill="#0f2a43"/>
+  <path d="M64 14 L104 28 V64 C104 92 86 110 64 118 C42 110 24 92 24 64 V28 Z" fill="#2ea8ff"/>
+  <path d="M45 65 L59 79 L85 51" stroke="#ffffff" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

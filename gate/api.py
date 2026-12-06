@@ -59,8 +59,9 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
@@ -155,6 +156,7 @@ def _marketplace_identity(request: Request, via: str) -> str:
 
 LANDING = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <title>AI Code Security Gate — بوابة أمان الكود</title>
 <style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;line-height:1.7;overflow-x:hidden}
 h1{font-size:clamp(22px,6vw,28px);margin:0}h2{font-size:20px;margin-top:28px}
@@ -840,7 +842,7 @@ applyLang();
 loadToolKey();
 loadMyLinks();
 </script>
-<p><a href="/health">Service status</a></p>
+<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a></p>
 </body></html>"""
 
 class FileIn(BaseModel):
@@ -870,6 +872,67 @@ def health(request: Request):
 <p>AI Code Security Gate is up and running.</p>
 <p>Version 0.1.0</p><p><a href="/">Back to the gate</a></p></body></html>""")
     return {"status": "ok", "service": "ai-code-security-gate", "version": "0.1.0"}
+
+@app.get("/icon.svg")
+def icon():
+    """شعار البوابة (درع) — يُستخدم favicon وأيقونة الدليل."""
+    return FileResponse(Path(__file__).parent / "static" / "icon.svg",
+                        media_type="image/svg+xml")
+
+
+PRIVACY_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — AI Code Security Gate</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.7}h1{font-size:26px}h2{font-size:19px;margin-top:28px}</style>
+</head><body>
+<h1>Privacy Policy — AI Code Security Gate</h1>
+<p>Last updated: 2026-12-06. Contact: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+
+<h2>What we collect</h2>
+<ul>
+<li><strong>Code you submit for scanning</strong> — it is scanned in memory to produce a PASS / WARN / FAIL verdict. We do <strong>not store your file contents</strong>. For quarantined files we keep only the file path, the verdict, and the IDs of the rules that fired — never the code itself. Provenance records keep only SHA-256 hashes.</li>
+<li><strong>API keys</strong> — stored only as SHA-256 hashes, never in plain text. Balances and usage counts (scans, tool calls) are stored per key.</li>
+<li><strong>Payments</strong> — USDC transfers on Base are verified on-chain from the public blockchain (transaction hash, sender, amount). We never see your wallet's private keys or seed phrase.</li>
+<li><strong>Referrals</strong> — if you buy through a referral link, we store the attribution (referral code and commission owed) so the referrer can be paid.</li>
+<li><strong>Trial box</strong> — the free 5-scan trial limits abuse with a SHA-256 hash of your IP address, per day. Your raw IP address is never stored or logged.</li>
+</ul>
+
+<h2>Third parties</h2>
+<ul>
+<li><strong>Google Gemini</strong> — only when you explicitly request an auto-fix: the file you ask to fix is sent to Google's Gemini API to generate the fix. Scans never send your code to Gemini.</li>
+<li><strong>Base public RPC</strong> — used only to verify your USDC payment on-chain.</li>
+</ul>
+
+<h2>What we never do</h2>
+<ul>
+<li>We do not sell your data or your code to anyone.</li>
+<li>We do not show ads and do not use tracking cookies.</li>
+<li>We do not train any AI model on your code.</li>
+</ul>
+
+<h2>Your choices</h2>
+<p>Stop using the service any time — your API key simply stops being used. To ask about data held under your key, email <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a> from the address associated with your key.</p>
+
+<hr>
+<h2 dir="rtl" lang="ar">سياسة الخصوصية — بوابة أمان الكود</h2>
+<p dir="rtl" lang="ar">آخر تحديث: 2026-12-06. للتواصل: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+<ul dir="rtl" lang="ar">
+<li><strong>الكود الذي ترسله للفحص</strong> — يُفحص في الذاكرة لإصدار حكم PASS / WARN / FAIL. <strong>لا نحفظ محتوى ملفاتك أبداً.</strong> للملفات المعزولة نحفظ فقط المسار والحكم وأرقام القواعد التي اشتغلت — وليس الكود نفسه. وسجلات الإثبات تحفظ هاش SHA-256 فقط.</li>
+<li><strong>مفاتيح API</strong> — تُحفظ كهاش SHA-256 فقط، وليس كنص صريح. والرصيد وعدد الاستخدامات يُحفظان لكل مفتاح.</li>
+<li><strong>المدفوعات</strong> — تحويلات USDC على Base تُتحقق منها على البلوكتشين العام (هاش المعاملة والمرسل والمبلغ). لا نرى مفاتيح محفظتك الخاصة أو عبارة الاسترداد أبداً.</li>
+<li><strong>الإحالات</strong> — إذا اشتريت عبر رابط إحالة، نحفظ نسبة الإحالة (الكود والعمولة المستحقة) لندفع للمُحيل.</li>
+<li><strong>صندوق التجربة</strong> — التجربة المجانية (5 فحوصات) تحدّ من سوء الاستخدام بهاش SHA-256 لعنوان IP الخاص بك، يومياً. لا نحفظ عنوان IP الخام ولا نسجّله.</li>
+</ul>
+<p dir="rtl" lang="ar"><strong>أطراف ثالثة:</strong> Google Gemini — فقط عندما تطلب إصلاحاً تلقائياً صراحةً: يُرسل الملف الذي تطلب إصلاحه إلى Gemini لتوليد الإصلاح. الفحص نفسه لا يرسل كودك إلى Gemini أبداً. و Base RPC العام — للتحقق من دفعتك بـ USDC على السلسلة فقط.</p>
+<p dir="rtl" lang="ar"><strong>ما لا نفعله أبداً:</strong> لا نبيع بياناتك أو كودك لأي جهة. لا نعرض إعلانات ولا نستخدم كوكيز تتبّع. ولا ندرّب أي نموذج ذكاء اصطناعي على كودك.</p>
+</body></html>"""
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy():
+    """صفحة سياسة الخصوصية — مطلوبة لدليل Claude Connectors."""
+    return PRIVACY_HTML
+
 
 @app.post("/scan")
 def scan_code(payload: ScanIn, request: Request,

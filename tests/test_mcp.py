@@ -103,3 +103,70 @@ def test_scan_code_out_of_credit_returns_payment_instructions():
     assert "USDC" in text
     assert "Base" in text
     assert '"price_cents": 5' in text
+
+
+# ---- عناوين وترويسات الأدوات (مطلوبة لدليل Claude Connectors) ----
+# كل أداة يجب أن تحمل title و annotations مع readOnlyHint و
+# destructiveHint. لا أداة read-only فعلاً: كل استدعاء يخصم من الرصيد
+# أو يكتب حالة — حتى أدوات القراءة/الفحص.
+
+_EXPECTED_TITLES = {
+    "scan_code": "Scan Code",
+    "prompt_gate": "Prompt Security & PII Gate",
+    "memory_store": "Store Agent Memory",
+    "memory_retrieve": "Retrieve Agent Memory",
+    "escrow_create": "Create Escrow",
+    "escrow_release": "Release Escrow",
+    "media_check": "Check Media Provenance",
+    "acquire_lock": "Acquire Context Lock",
+    "release_lock": "Release Context Lock",
+    "create_proof": "Create Behavior Proof",
+    "set_budget": "Set Agent Budget",
+    "spend_check": "Check Agent Spending",
+    "spend_record": "Record Agent Spending",
+    "shadow_scan": "Scan for Shadow Agents",
+    "set_brand_palette": "Set Brand Palette",
+    "brand_check": "Check Brand Colors",
+}
+
+
+def test_all_tools_have_titles_and_annotations():
+    async def run():
+        async with Client(mcp) as client:
+            return await client.list_tools()
+    tools = asyncio.run(run())
+    by_name = {t.name: t for t in tools}
+    assert set(by_name) == set(_EXPECTED_TITLES), (
+        f"tools changed: {sorted(set(by_name) ^ set(_EXPECTED_TITLES))}")
+    for name, title in _EXPECTED_TITLES.items():
+        tool = by_name[name]
+        assert tool.title == title, f"{name}: title={tool.title!r}"
+        ann = tool.annotations
+        assert ann is not None, f"{name}: missing annotations"
+        # readOnlyHint/destructiveHint يجب أن يكونا صريحين (لا None).
+        assert ann.read_only_hint is False, f"{name}: readOnlyHint must be False"
+        assert ann.destructive_hint is False, (
+            f"{name}: destructiveHint must be False")
+
+
+def test_open_world_hint_only_for_url_fetchers():
+    async def run():
+        async with Client(mcp) as client:
+            return await client.list_tools()
+    tools = asyncio.run(run())
+    by_name = {t.name: t for t in tools}
+    for name, tool in by_name.items():
+        expect = name in ("media_check", "shadow_scan")
+        assert tool.annotations.open_world_hint is expect, name
+
+
+def test_config_tools_are_idempotent():
+    async def run():
+        async with Client(mcp) as client:
+            return await client.list_tools()
+    tools = asyncio.run(run())
+    by_name = {t.name: t for t in tools}
+    for name in ("set_budget", "set_brand_palette"):
+        assert by_name[name].annotations.idempotent_hint is True, name
+    for name in ("scan_code", "memory_store", "escrow_create"):
+        assert by_name[name].annotations.idempotent_hint is False, name
