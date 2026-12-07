@@ -66,7 +66,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
-from . import (assurance, attest, billing, dashboard, detectors, fixer,
+from . import (assurance, attest, billing, catalog_i18n, dashboard,
+               detectors, fixer,
                github_bot, mcp_firewall, mcp_shield, merges, oauth, pipelines,
                provenance, referrals, report, store, suite_b, suite_c,
                suite_common, suite_d, suite_e, suite_f, telemetry, tools)
@@ -195,7 +196,7 @@ code{word-break:break-all}
 <div class="top"><h1>🛡️ AI Code Security Gate</h1>
 <button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
 <p style="margin:12px 0 2px"><a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="height:40px;width:auto"></a></p>
-<p style="margin:2px 0"><b>تقييم مستقل 100/100 على mcptry</b></p>
+<p style="margin:2px 0"><b data-i18n="mcptryScoreLine">تقييم مستقل 100/100 على mcptry</b></p>
 <p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
@@ -306,7 +307,7 @@ def greet(name):
 <h3 data-i18n="tTitleProof">إثبات السلوك — 2¢</h3>
 <p data-i18n="tDescProof">بصمة SHA-256 للإجراء + وقت UTC + رقم عشوائي، مرتبطة بهاش الإثبات السابق لنفس المفتاح.</p>
 <label for="proofDetails" data-i18n="proofDetails">تفاصيل الإجراء</label>
-<textarea id="proofDetails" placeholder="قرأ الملف src/app.py"></textarea>
+<textarea id="proofDetails" data-i18n-ph="proofDetailsPh" placeholder="قرأ الملف src/app.py"></textarea>
 <button onclick="tryProof()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="proofOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="proofPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('proof')" data-i18n="savePdf">حفظ كـ PDF</button>
@@ -320,7 +321,7 @@ def greet(name):
 <label for="spendAmount" data-i18n="fAmountCents">المبلغ (سنت)</label>
 <input id="spendAmount" type="number" min="1" placeholder="500">
 <label for="spendReason" data-i18n="spendReason">السبب</label>
-<input id="spendReason" placeholder="استدعاء نموذج">
+<input id="spendReason" data-i18n-ph="spendReasonPh" placeholder="استدعاء نموذج">
 <label for="spendAction" data-i18n="fAction">الإجراء</label>
 <select id="spendAction"><option value="check" data-i18n="spendCheck">تحقق فقط</option><option value="spend" data-i18n="spendSpend">تحقق وسجّل</option></select>
 <button onclick="trySpend()" data-i18n="toolsTry">جرّب الأداة</button>
@@ -334,7 +335,7 @@ def greet(name):
 <label for="shadowLog" data-i18n="shadowLog">نص السجل</label>
 <textarea id="shadowLog" placeholder="calling https://api.openai.com/v1/chat/completions with key sk-..."></textarea>
 <label for="shadowUrl" data-i18n="fFileUrl">رابط الملف</label>
-<input id="shadowUrl" placeholder="https://example.com/app.log (اختياري — بدلاً من النص)" style="direction:ltr;text-align:left">
+<input id="shadowUrl" data-i18n-ph="shadowUrlPh" placeholder="https://example.com/app.log (اختياري — بدلاً من النص)" style="direction:ltr;text-align:left">
 <button onclick="tryShadow()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="shadowOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="shadowPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('shadow')" data-i18n="savePdf">حفظ كـ PDF</button>
@@ -510,7 +511,22 @@ const I18N = {
     tryError: 'تعذّر الفحص — حاول مجدداً.',
     scan: 'افحص الكود الآن',
     resultHere: 'النتيجة ستظهر هنا…',
-    secrets: 'أسرار'
+    secrets: 'أسرار',
+    mcptryScoreLine: 'تقييم مستقل 100/100 على mcptry',
+    footStatus: 'حالة الخدمة',
+    footPrivacy: 'سياسة الخصوصية',
+    footTools: 'أدوات الوكلاء',
+    footGlama: 'مدرجة على Glama',
+    scanBoxTitle: 'فحص أمان الكود — 5¢',
+    scanBoxDesc: 'افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت بعد فحوصاتك المجانية العشرين) — نفس الفحص في صندوق التجربة أعلاه، لكن بمفتاحك وبلا حد الخمس فحوصات.',
+    scanBoxPath: 'مسار الملف',
+    scanBoxCode: 'الكود',
+    fixBoxTitle: 'دورة الإصلاح الآمن — 25¢',
+    fixBoxDesc: 'أصلح ملفاً معزولاً بدورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج + سجل إثبات) — 25 سنت لكل ملف يكمل الدورة فقط. بدون تأكيد، يعرض السعر فقط بلا خصم.',
+    fixBoxConfirm: 'تأكيد التشغيل والخصم (confirm)',
+    proofDetailsPh: 'قرأ الملف src/app.py',
+    spendReasonPh: 'استدعاء نموذج',
+    shadowUrlPh: 'https://example.com/app.log (اختياري — بدلاً من النص)'
   },
   en: {
     subtitle: 'AI-generated code security gate — 5 free trial scans, then buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
@@ -638,7 +654,22 @@ const I18N = {
     tryError: 'Scan failed — please try again.',
     scan: 'Scan code now',
     resultHere: 'The result will appear here…',
-    secrets: 'Secrets'
+    secrets: 'Secrets',
+    mcptryScoreLine: 'Independent score 100/100 on mcptry',
+    footStatus: 'Service status',
+    footPrivacy: 'Privacy Policy',
+    footTools: 'Agent Tools',
+    footGlama: 'Listed on Glama',
+    scanBoxTitle: 'Code Security Scan — 5¢',
+    scanBoxDesc: 'Scan one code file with your key (5¢ charged after your 20 free scans) — the same scan as the trial box above, but on your key and without the 5-scan limit.',
+    scanBoxPath: 'File path',
+    scanBoxCode: 'Code',
+    fixBoxTitle: 'Auto-Fix Assurance Cycle — 25¢',
+    fixBoxDesc: 'Fix a quarantined file with a complete assurance cycle (fix + re-scan + double verification + provenance record) — 25¢ only per file that completes the cycle. Without confirmation, it only shows the price with no charge.',
+    fixBoxConfirm: 'Confirm run and charge (confirm)',
+    proofDetailsPh: 'Read file src/app.py',
+    spendReasonPh: 'Model call',
+    shadowUrlPh: 'https://example.com/app.log (optional — instead of text)'
   }
 };
 let lang = localStorage.getItem('gate-lang') || 'ar';
@@ -654,6 +685,16 @@ function applyLang(){
   document.querySelectorAll('[data-i18n-ph]').forEach(el => {
     const k = el.getAttribute('data-i18n-ph');
     if (t[k] !== undefined) el.placeholder = t[k];
+  });
+  // Tool/pipeline names and descriptions rendered server-side carry both
+  // languages as data attributes; swap them with the page language.
+  document.querySelectorAll('[data-name-ar]').forEach(el => {
+    const v = el.getAttribute(lang === 'ar' ? 'data-name-ar' : 'data-name-en');
+    if (v !== null) el.textContent = v;
+  });
+  document.querySelectorAll('[data-desc-ar]').forEach(el => {
+    const v = el.getAttribute(lang === 'ar' ? 'data-desc-ar' : 'data-desc-en');
+    if (v !== null) el.textContent = v;
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
   localStorage.setItem('gate-lang', lang);
@@ -1137,7 +1178,7 @@ loadMerges();
 <h2 data-i18n="trustTitle">الثقة والخصوصية</h2>
 <p data-i18n="trustText">يُفحص كودك في الذاكرة فقط ولا يُحفَظ أبداً؛ ما يُسجَّل هو البصمات (hashes) والنتائج فقط، وتُحفَظ مفاتيح الـ API مجزّأة (hashed)، ولا تُحفَظ محتويات الملفات.</p>
 <p data-i18n="founderStory">[قصة المؤسس — مساحة محجوزة: يكتبها المؤسس]</p>
-<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a> · <a href="https://glama.ai/mcp/connectors/io.github.mohedwa1234-rgb/ai-code-security-gate">Listed on Glama</a> · <a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="vertical-align:middle"></a></p>
+<p><a href="/health" data-i18n="footStatus">حالة الخدمة</a> · <a href="/privacy" data-i18n="footPrivacy">سياسة الخصوصية</a> · <a href="/tools" data-i18n="footTools">أدوات الوكلاء</a> · <a href="https://glama.ai/mcp/connectors/io.github.mohedwa1234-rgb/ai-code-security-gate" data-i18n="footGlama">مدرجة على Glama</a> · <a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="vertical-align:middle"></a></p>
 </body></html>"""
 
 class FileIn(BaseModel):
@@ -2763,6 +2804,14 @@ def _esc(s) -> str:
     return _html.escape(str(s), quote=True)
 
 
+def _desc_span(desc: str) -> str:
+    """وصف معامل/أداة بلغتين: النص العربي افتراضياً، والإنجليزي في
+    data-desc-en — يبدّلهما applyLang() مع لغة الصفحة."""
+    desc_ar = catalog_i18n.PARAM_DESCRIPTION_AR.get(desc, desc)
+    return (f'<span data-desc-ar="{_esc(desc_ar)}" '
+            f'data-desc-en="{_esc(desc)}">{_esc(desc_ar)}</span>')
+
+
 def _generic_param_field(param: dict) -> str:
     """حقل إدخال واحد لمعامل أداة، من نوعه في TOOL_SPECS."""
     name = param["name"]
@@ -2772,11 +2821,11 @@ def _generic_param_field(param: dict) -> str:
     base = ptype.split("[", 1)[0]
     req_mark = " *" if req else ""
     req_attr = ' data-required="1"' if req else ""
-    label = (f"<label>{_esc(name)}{req_mark} — {_esc(desc)}</label>")
+    label = (f"<label>{_esc(name)}{req_mark} — {_desc_span(desc)}</label>")
     if base == "boolean":
         return (f'<label><input type="checkbox" data-param="{_esc(name)}" '
                 f'data-type="boolean"{req_attr}> {_esc(name)}{req_mark} — '
-                f'{_esc(desc)}</label>')
+                f'{_desc_span(desc)}</label>')
     if base == "integer":
         return (label + f'<input type="number" data-param="{_esc(name)}" '
                 f'data-type="integer"{req_attr}>')
@@ -2797,16 +2846,22 @@ def _generic_param_field(param: dict) -> str:
 
 
 def _generic_tool_box(entry: dict, params: list) -> str:
-    """صندوق تجربة كامل لأداة واحدة (أو خط أنابيب) من الكتالوج."""
+    """صندوق تجربة كامل لأداة واحدة (أو خط أنابيب) من الكتالوج.
+    العنوان والوصف بلغتين (العربية افتراضياً) — يبدّلهما applyLang()."""
     tool_id = entry["id"]
     endpoint = entry["endpoint"][5:]  # "POST /api/v1/..." -> "/api/v1/..."
-    title = (f'{_esc(entry["name_ar"])} — {_esc(entry["name_en"])} — '
-             f'{entry["price_cents"]}¢')
+    name_span = (f'<span data-name-ar="{_esc(entry["name_ar"])}" '
+                 f'data-name-en="{_esc(entry["name_en"])}">'
+                 f'{_esc(entry["name_ar"])}</span>')
+    desc_ar = entry.get("description_ar") or entry["description"]
+    desc_span = (f'<span data-desc-ar="{_esc(desc_ar)}" '
+                 f'data-desc-en="{_esc(entry["description"])}">'
+                 f'{_esc(desc_ar)}</span>')
     fields = "".join(_generic_param_field(p) for p in params)
     return (
         f'<div class="tool-box" id="tool-{_esc(tool_id)}">\n'
-        f"<h3>{title}</h3>\n"
-        f'<p>{_esc(entry["description"])}</p>\n'
+        f"<h3>{name_span} — {entry['price_cents']}¢</h3>\n"
+        f"<p>{desc_span}</p>\n"
         f"{fields}\n"
         f'<button onclick="tryGenericBox(\'{_esc(tool_id)}\', '
         f'\'{_esc(endpoint)}\', \'tool-{_esc(tool_id)}\', '
@@ -2823,14 +2878,14 @@ def _generic_tool_box(entry: dict, params: list) -> str:
 def _scan_box() -> str:
     return (
         '<div class="tool-box" id="tool-scan">\n'
-        "<h3>فحص أمان الكود — Code Security Scan — 5¢</h3>\n"
-        "<p>افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت بعد فحوصاتك المجانية "
-        "العشرين) — نفس الفحص في صندوق التجربة أعلاه، لكن بمفتاحك وبلا "
-        "حد الخمس فحوصات.</p>\n"
-        "<label>مسار الملف</label>\n"
+        '<h3 data-i18n="scanBoxTitle">فحص أمان الكود — 5¢</h3>\n'
+        '<p data-i18n="scanBoxDesc">افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت '
+        "بعد فحوصاتك المجانية العشرين) — نفس الفحص في صندوق التجربة أعلاه، "
+        "لكن بمفتاحك وبلا حد الخمس فحوصات.</p>\n"
+        '<label data-i18n="scanBoxPath">مسار الملف</label>\n'
         '<input id="scanBoxPath" placeholder="app.py" '
         'style="direction:ltr;text-align:left">\n'
-        "<label>الكود</label>\n"
+        '<label data-i18n="scanBoxCode">الكود</label>\n'
         '<textarea id="scanBoxCode" placeholder="API_KEY = ..."></textarea>\n'
         '<button onclick="tryScanBox()" data-i18n="toolsTry">جرّب الأداة</button>\n'
         '<pre id="scanBoxOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>\n'
@@ -2843,17 +2898,17 @@ def _scan_box() -> str:
 def _fix_box() -> str:
     return (
         '<div class="tool-box" id="tool-fix">\n'
-        "<h3>دورة الإصلاح الآمن — Auto-Fix Assurance Cycle — 25¢</h3>\n"
-        "<p>أصلح ملفاً معزولاً بدورة أمان مكتملة (إصلاح + إعادة فحص + تحقق "
-        "مزدوج + سجل إثبات) — 25 سنت لكل ملف يكمل الدورة فقط. بدون تأكيد، "
-        "يعرض السعر فقط بلا خصم.</p>\n"
-        "<label>مسار الملف</label>\n"
+        '<h3 data-i18n="fixBoxTitle">دورة الإصلاح الآمن — 25¢</h3>\n'
+        '<p data-i18n="fixBoxDesc">أصلح ملفاً معزولاً بدورة أمان مكتملة '
+        "(إصلاح + إعادة فحص + تحقق مزدوج + سجل إثبات) — 25 سنت لكل ملف "
+        "يكمل الدورة فقط. بدون تأكيد، يعرض السعر فقط بلا خصم.</p>\n"
+        '<label data-i18n="scanBoxPath">مسار الملف</label>\n'
         '<input id="fixBoxPath" placeholder="app.py" '
         'style="direction:ltr;text-align:left">\n'
-        "<label>الكود</label>\n"
+        '<label data-i18n="scanBoxCode">الكود</label>\n'
         '<textarea id="fixBoxCode"></textarea>\n'
-        '<label><input type="checkbox" id="fixBoxConfirm"> تأكيد التشغيل '
-        "والخصم (confirm)</label>\n"
+        '<label><input type="checkbox" id="fixBoxConfirm"> <span '
+        'data-i18n="fixBoxConfirm">تأكيد التشغيل والخصم (confirm)</span></label>\n'
         '<button onclick="tryFixBox()" data-i18n="toolsTry">جرّب الأداة</button>\n'
         '<pre id="fixBoxOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>\n'
         '<button id="fixBoxOutPdfBtn" class="copy" '
@@ -2914,7 +2969,8 @@ def _landing_merge_html() -> str:
         return _MERGE_HTML
     checklist = "".join(
         f'<label><input type="checkbox" data-merge-tool="{_esc(t["id"])}"> '
-        f'{_esc(t["name_ar"])} — {_esc(t["name_en"])} — '
+        f'<span data-name-ar="{_esc(t["name_ar"])}" '
+        f'data-name-en="{_esc(t["name_en"])}">{_esc(t["name_ar"])}</span> — '
         f'{t["price_cents"]}¢</label>'
         for t in store.UNIFIED_CATALOG)
     _MERGE_HTML = f'''<h2 id="mergeSection" data-i18n="mergeTitle">دمج الأدوات — مجموعتك الخاصة</h2>

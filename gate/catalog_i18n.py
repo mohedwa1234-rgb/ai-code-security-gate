@@ -1,0 +1,145 @@
+"""Arabic translations for the landing-page catalog.
+
+The English `description` fields in the tool/pipeline catalogs and in
+TOOL_SPECS params are the canonical (API/MCP) text and stay untouched.
+These maps only drive the landing page: in Arabic mode the page shows
+`description_ar`, in English mode it shows `description`.
+
+Keyed by tool/pipeline id (catalog) and by the exact English param
+description (params) — identical English text always means the same
+thing, so one Arabic translation per English string is correct.
+"""
+
+CATALOG_DESCRIPTION_AR = {
+    "prompt-gate": "ينقّي البريد الإلكتروني والهواتف والبطاقات والأسرار من النص، ويحظر عبارات حقن الأوامر.",
+    "memory": "حفظ واسترجاع ذاكرة المشروع — معزولة لكل مفتاح API.",
+    "escrow": "ضمان محاكى (إنشاء/تحرير) بعمولة 1% عند التحرير — العمولة هي السعر نفسه؛ بلا رسوم لكل استدعاء.",
+    "media-check": "يفحص رابط صورة بحثاً عن توقيع C2PA/JUMBF. الأصالة تعني وجود C2PA فقط — بيانات EXIF وحدها لا تكفي أبداً.",
+    "locks": "قفل مسار ملف مدعوم بقاعدة البيانات مع مدة انتهاء (بلا Redis في الخطة المجانية). المالك وحده يستطيع التحرير.",
+    "proof": "إثبات SHA-256 متسلسل بالهاش لإجراء وكيل (مرتبط بالإثبات السابق للمفتاح نفسه، مثل سجل الإثبات).",
+    "spend": "الموافقة على إنفاق وكيل وتسجيله مقابل ميزانيته (اضبط الميزانية عبر POST /tools/budget — مجاناً).",
+    "shadow": "يفحص السجلات بحثاً عن مفاتيح API غير مسجلة واستدعاءات نماذج لغوية ومضيفات خارجية غير معروفة.",
+    "brand": "يقيّم الألوان المستخرجة مقابل لوحة ألوانك المسجلة (سجّلها عبر POST /tools/brand-palette — مجاناً).",
+    "delegation-chain": "يتحقق من سلسلة وكلاء مفوَّضين لإجراء ما؛ ويفشل عند وجود دورات أو تكرار أو سلسلة تزيد عن 10 قفزات.",
+    "identity-source": "يبني بصمة هوية مركّبة من معرّف الوكيل وادعاءاته.",
+    "dynamic-permissions": "يفحص إجراء وكيل مقابل سياسة سماح/منع لمورد معيّن.",
+    "ephemeral-credentials": "يصدر بيانات اعتماد مؤقتة لمرة واحدة، تُعرض مرة واحدة ولا تُحفَظ أبداً.",
+    "auto-revocation": "يلغي نطاقات الوكيل ويسجّل الإلغاء في سجل التدقيق المتسلسل بالهاش.",
+    "passport": "يصدر جوازاً متسلسلاً بالهاش ومسجّلاً في التدقيق لوكيل ما من ادعاءاته.",
+    "supply-chain": "يفحص التبعيات مقابل الثغرات المعروفة ويعلّم الإصدارات العائمة.",
+    "version-pinner": "يثبّت مواصفات التبعيات العائمة على إصدارات دقيقة.",
+    "poisoned-tool": "يفحص اسم أداة ووصفها وكودها بحثاً عن أنماط خبيثة أو حقن.",
+    "floating-deps": "يتحقق من أن ملف القفل بلا تبعيات عائمة أو غير مثبّتة.",
+    "sbom": "يبني قائمة مواد برمجية مثبّتة بصيغة CycloneDX أو SPDX.",
+    "ghost-agent": "يجد معرّفات وكلاء غير مسجلة في السجلات.",
+    "semantic-gateway": "يحظر نصاً يحوي مواضيع محظورة، مع مطابقة غير حساسة لحالة الأحرف.",
+    "taint-tracker": "يعلّم مصادر البيانات ملوثة أو نظيفة لكل جلسة، ويفحص مصدر بيانات الجلسة.",
+    "context-guard": "يفحص تلوث الجلسة وينقّي المحتوى، فيحظر حقن الأوامر ويحجب الأسرار.",
+    "actions-guard": "يحدّ عدد الإجراءات في دفعة واحدة مقابل حدّ أقصى لكل نافذة زمنية.",
+    "drift-detector": "يقيس تشابه جاكارد بين نص أساسي ونص حالي لاكتشاف الانحراف.",
+    "orchestrator": "يبني خطة تنفيذ مرتبة وسعراً إجمالياً لقائمة أدوات دون تنفيذها.",
+    "bottleneck": "يجد أبطأ خطوة في قائمة توقيتات وحصتها من الوقت الإجمالي.",
+    "eu-ai-act-log": "يسجّل إجراء وكيل مقابل فئة مخاطره في قانون الذكاء الاصطناعي الأوروبي، ويعلّم الاستخدام المحظور أو عالي المخاطر.",
+    "acp-compliance": "يتحقق من بيان بروتوكول تواصل الوكلاء (ACP) مقابل حقوله المطلوبة.",
+    "commerce-compliance": "يفحص مبلغ معاملة وعملتها ومنطقتها مقابل العقوبات وعتبات المراجعة.",
+    "secrets-redaction": "يحجب الأسرار والبيانات الشخصية من النص ويحظر عبارات حقن الأوامر قبل الحفظ.",
+    "tools-recommender": "يرشّح أفضل الأدوات لمهمة ما من تطابق الكلمات المفتاحية عبر الأدوات الـ 41 كلها.",
+    "root-cause": "يستخرج بصمات الأخطاء من نص الحادثة والسجلات ويرتّب الأسباب المحتملة.",
+    "attack-simulator": "يولّد سيناريو هجوم محاكى كنص فقط — لا يُرسَل أي طلب ولا يُمسّ الهدف أبداً.",
+    "red-team": "ينتج خطة تنسيق محاكاة للفريق الأحمر — خطة فقط، ولا يُنفَّذ أي هجوم.",
+    "log-redactor": "يحجب الأسرار والبيانات الشخصية من سجل، ويحظر السجلات التي تحوي عبارة حقن أوامر.",
+    "intent-evaluator": "يقارن إجراء وكيل بنيته المعلنة عبر تداخل الكلمات، ويعلّم الأفعال الخطرة.",
+    "payment-simulator": "يحاكي نتيجة دفعة (محاكاة — لا تتحرك أموال حقيقية ولا تُجرى معاملة على السلسلة).",
+    "scan": "افحص ملف كود واحد قبل دمجه — ناجح / تحذير / فاشل مع النتائج.",
+    "fix": "إصلاح تلقائي للملفات المعزولة؛ يُخصم 25 سنتاً فقط لكل ملف يجتاز إعادة الفحص والتحقق المزدوج.",
+    "pipeline-zero-trust": "يتحقق من سلسلة التفويض، ويثبّت هوية الوكيل، ويفحص الإجراء مقابل سياسة المورد، بهذا الترتيب.",
+    "pipeline-supply-chain": "يتحقق من التبعيات مقابل الثغرات المعروفة، ويثبّت إصداراتها، ويفحص تعريف الأداة بحثاً عن تسميم، بهذا الترتيب.",
+    "pipeline-contextual-firewall": "يحظر المواضيع المحظورة في النص، ويفحص علامات تلوث الجلسة، ويحرس دفعة الإجراءات مقابل حدّها، بهذا الترتيب.",
+    "pipeline-compliance": "يسجّل الإجراء بموجب قانون الذكاء الاصطناعي الأوروبي، ويصدر إثبات سلوك متسلسلاً بالهاش، ويحجب الأسرار والبيانات الشخصية من النص، بهذا الترتيب.",
+    "pipeline-red-team": "محاكاة: يولّد سيناريو هجوم للهدف، ويبني خطة تنسيق للفريق الأحمر للهدف، ويقيّم الإجراء مقابل نيته المعلنة، بهذا الترتيب.",
+}
+
+PARAM_DESCRIPTION_AR = {
+    "Ordered list of agent ids in the delegation chain.": "قائمة مرتبة بمعرّفات الوكلاء في سلسلة التفويض.",
+    "The action the final agent in the chain wants to perform.": "الإجراء الذي يريد الوكيل الأخير في السلسلة تنفيذه.",
+    "The agent whose identity is being established.": "الوكيل الذي تُثبَّت هويته.",
+    "Key-value claims about the agent, such as its role.": "ادعاءات مفتاح-قيمة عن الوكيل، مثل دوره.",
+    "The agent requesting the action.": "الوكيل الذي يطلب الإجراء.",
+    "The resource the action targets.": "المورد الذي يستهدفه الإجراء.",
+    "The action the agent wants to perform on the resource.": "الإجراء الذي يريد الوكيل تنفيذه على المورد.",
+    "Optional policy with allow and deny action lists.": "سياسة اختيارية بقائمتي سماح ومنع للإجراءات.",
+    "The agent the credential is issued for.": "الوكيل الذي تُصدَر بيانات الاعتماد له.",
+    "The scope the credential grants access to.": "النطاق الذي تمنح بيانات الاعتماد الوصول إليه.",
+    "Lifetime of the credential in seconds, clamped to 60-3600.": "عمر بيانات الاعتماد بالثواني، محصور بين 60 و3600.",
+    "The agent whose scopes are being revoked.": "الوكيل الذي تُلغى نطاقاته.",
+    "The reason for the revocation.": "سبب الإلغاء.",
+    "Optional list of scopes to revoke.": "قائمة اختيارية بالنطاقات المراد إلغاؤها.",
+    "The agent the passport is issued for.": "الوكيل الذي يُصدَر الجواز له.",
+    "Key-value claims recorded on the passport.": "ادعاءات مفتاح-قيمة تُسجَّل على الجواز.",
+    "Dependencies as name@version strings.": "تبعيات بصيغة name@version.",
+    "Known vulnerable dependencies as name@version or name strings.": "تبعيات ضعيفة معروفة بصيغة name@version أو name.",
+    "Name of the tool to inspect.": "اسم الأداة المراد فحصها.",
+    "Description of the tool to inspect.": "وصف الأداة المراد فحصها.",
+    "Optional source code of the tool to inspect.": "الكود المصدري الاختياري للأداة المراد فحصها.",
+    "Full text of the lockfile to verify.": "النص الكامل لملف القفل المراد التحقق منه.",
+    "Components as name@version strings.": "مكونات بصيغة name@version.",
+    "SBOM format, either cyclonedx or spdx.": "صيغة SBOM: إما cyclonedx أو spdx.",
+    "Log text to search for agent identifiers.": "نص السجل المراد البحث فيه عن معرّفات الوكلاء.",
+    "Agent identifiers known to be registered.": "معرّفات وكلاء معروفة بأنها مسجلة.",
+    "The text to check for forbidden topics.": "النص المراد فحصه بحثاً عن مواضيع محظورة.",
+    "Topics that must not appear in the text.": "مواضيع يجب ألا تظهر في النص.",
+    "The session the data source belongs to.": "الجلسة التي ينتمي إليها مصدر البيانات.",
+    "The data source to label or include in the check proof.": "مصدر البيانات المراد تعليمه أو تضمينه في إثبات الفحص.",
+    "Either 'label' to record a taint label or 'check' to inspect the session's labels.": "إما 'label' لتسجيل علامة تلوث، أو 'check' لفحص علامات الجلسة.",
+    "Whether the data source is tainted; used only with the 'label' action.": "ما إذا كان مصدر البيانات ملوثاً؛ يُستخدم فقط مع الإجراء 'label'.",
+    "The session whose taint labels are checked.": "الجلسة التي تُفحَص علامات تلوثها.",
+    "The content to sanitize and guard.": "المحتوى المراد تنقيته وحمايته.",
+    "The agent whose batch of actions is guarded.": "الوكيل الذي تُحرَس دفعة إجراءاته.",
+    "The actions in this batch.": "الإجراءات في هذه الدفعة.",
+    "Maximum actions allowed per window (default 10, clamped to 1-1000).": "أقصى عدد إجراءات مسموح لكل نافذة (الافتراضي 10، محصور بين 1 و1000).",
+    "Window length in minutes (default 60, clamped to 1-1440).": "طول النافذة بالدقائق (الافتراضي 60، محصور بين 1 و1440).",
+    "The baseline text to compare against.": "النص الأساسي المراد المقارنة به.",
+    "The current text to compare with the baseline.": "النص الحالي المراد مقارنته بالأساسي.",
+    "Ordered list of tool ids to plan.": "قائمة مرتبة بمعرّفات الأدوات المراد تخطيطها.",
+    "Optional goal the plan is built for.": "هدف اختياري تُبنى الخطة من أجله.",
+    "List of {'step': name, 'ms': duration} entries.": "قائمة مدخلات بصيغة {'step': الاسم، 'ms': المدة}.",
+    "The id of the agent performing the action.": "معرّف الوكيل الذي ينفّذ الإجراء.",
+    "A short description of the action being logged.": "وصف قصير للإجراء المراد تسجيله.",
+    "The EU AI Act risk class: minimal, limited, high or unacceptable.": "فئة المخاطر في قانون الذكاء الاصطناعي الأوروبي: minimal أو limited أو high أو unacceptable.",
+    "The Agent Communication Protocol manifest to validate.": "بيان بروتوكول تواصل الوكلاء (ACP) المراد التحقق منه.",
+    "The transaction to check, with amount_cents, currency and region.": "المعاملة المراد فحصها، مع amount_cents والعملة والمنطقة.",
+    "The text to redact secrets and PII from.": "النص المراد حجب الأسرار والبيانات الشخصية منه.",
+    "A plain-language description of the task to recommend tools for.": "وصف بلغة بسيطة للمهمة المراد ترشيح أدوات لها.",
+    "The incident report text to analyze.": "نص تقرير الحادثة المراد تحليله.",
+    "Optional log text to include in the analysis.": "نص سجل اختياري يُضمَّن في التحليل.",
+    "A text description of the target system.": "وصف نصي للنظام الهدف.",
+    "The attack type: prompt-injection, secret-leak, dos or privilege-escalation.": "نوع الهجوم: prompt-injection أو secret-leak أو dos أو privilege-escalation.",
+    "The red-team exercise objective to plan for.": "هدف تمرين الفريق الأحمر المراد التخطيط له.",
+    "Number of plan rounds, from 1 to 5 (default 3).": "عدد جولات الخطة، من 1 إلى 5 (الافتراضي 3).",
+    "The log text to redact secrets and PII from.": "نص السجل المراد حجب الأسرار والبيانات الشخصية منه.",
+    "A text description of the action the agent took.": "وصف نصي للإجراء الذي اتخذه الوكيل.",
+    "The intent the agent declared before acting.": "النية التي أعلنها الوكيل قبل التصرف.",
+    "The simulated payment amount in cents.": "مبلغ الدفعة المحاكاة بالسنت.",
+    "The simulated payment currency (default USDC).": "عملة الدفعة المحاكاة (الافتراضي USDC).",
+    "The simulated outcome: success, insufficient, duplicate or network-error (default success).": "النتيجة المحاكاة: success أو insufficient أو duplicate أو network-error (الافتراضي success).",
+    "Stop the pipeline at the first FAIL step when true; run all steps and collect every finding when false.": "أوقف خط الأنابيب عند أول خطوة FAIL عند القيمة true؛ ونفّذ كل الخطوات واجمع كل النتائج عند القيمة false.",
+    "The agent whose identity is established and whose action is checked.": "الوكيل الذي تُثبَّت هويته ويُفحَص إجراؤه.",
+    "Name of the tool to inspect for poisoning.": "اسم الأداة المراد فحصها بحثاً عن تسميم.",
+    "Description of the tool to inspect for poisoning.": "وصف الأداة المراد فحصها بحثاً عن تسميم.",
+    "Optional source code of the tool to inspect for poisoning.": "الكود المصدري الاختياري للأداة المراد فحصها بحثاً عن تسميم.",
+    "The data source whose taint status is checked in the session.": "مصدر البيانات الذي تُفحَص حالة تلوثه في الجلسة.",
+    "Maximum actions allowed per window (default 10).": "أقصى عدد إجراءات مسموح لكل نافذة (الافتراضي 10).",
+    "Details of the action the behavior proof is minted for.": "تفاصيل الإجراء الذي يُصدَر إثبات السلوك من أجله.",
+    "The agent performing the logged action.": "الوكيل الذي ينفّذ الإجراء المسجَّل.",
+}
+
+
+def enrich_catalog_entries(entries):
+    """Attach description_ar to catalog entries that have one in the
+    map (in place). Entries without a translation (e.g. future premium
+    tools) keep working with their English description as fallback."""
+    for entry in entries:
+        ar = CATALOG_DESCRIPTION_AR.get(entry["id"])
+        if ar:
+            entry["description_ar"] = ar
+    return entries

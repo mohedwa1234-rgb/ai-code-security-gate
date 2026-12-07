@@ -15,8 +15,8 @@ send the key), and it genuinely works.
 import html
 import json
 
-from . import (pipelines, suite_b, suite_c, suite_common, suite_d,
-               suite_e, suite_f, tools)
+from . import (catalog_i18n, pipelines, suite_b, suite_c, suite_common,
+               suite_d, suite_e, suite_f, tools)
 
 MCP_URL = "https://ai-code-security-gate.onrender.com/mcp"
 
@@ -67,6 +67,12 @@ def _register_premium_catalog() -> None:
 _register_premium_catalog()
 
 PIPELINE_CATALOG = pipelines.PIPELINE_CATALOG
+
+# Arabic descriptions for the landing page (English `description` stays
+# the canonical API/MCP text). Entries without a translation keep the
+# English description as fallback.
+catalog_i18n.enrich_catalog_entries(UNIFIED_CATALOG)
+catalog_i18n.enrich_catalog_entries(PIPELINE_CATALOG)
 
 # Per-tool store copy: icon, the one-line problem, exactly 3 steps
 # (input -> processing -> output), pricing line, MCP tool names.

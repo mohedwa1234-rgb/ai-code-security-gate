@@ -108,7 +108,8 @@ def test_tools_json_shape_unchanged(client):
         assert [p["id"] for p in body["pipelines"]] == PIPELINE_IDS
         for t in body["tools"]:
             assert set(t) == {"id", "endpoint", "name_en", "name_ar",
-                              "price_cents", "description"}
+                              "price_cents", "description", "description_ar"}
+            assert t["description_ar"] and t["description_ar"] != t["description"]
         for tool_id in TOOL_IDS:
             t = next(x for x in body["tools"] if x["id"] == tool_id)
             assert t["endpoint"] == "POST /tools/" + tool_id
