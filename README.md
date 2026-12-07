@@ -2,6 +2,8 @@
 
 <img src="gate/static/icon.svg" alt="AI Code Security Gate icon" width="64">
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/mohedwa1234-rgb/ai-code-security-gate)
+
 طبقة تفتيش إلزامية تعترض الكود قبل أن يصل إلى المستودع أو الإنتاج، وتقرر: **هل يمر هذا الكود أم يُحظر؟**
 
 الكود المولّد بالذكاء الاصطناعي أسرع من قدرة البشر على مراجعته. هذه البوابة تعطي حكماً آلياً سريعاً: **PASS / WARN / FAIL**.
