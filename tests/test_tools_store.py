@@ -371,7 +371,8 @@ def test_landing_save_as_pdf_buttons(client):
     """The landing page loads jsPDF and has a hidden-until-result Save as
     PDF button under the scan try-it result, under each of the 9 tool
     try-it result boxes, under each generated box (30 tools + 5 pipelines
-    + scan + fix), and under the merge run result."""
+    + scan + fix), under the merge run result, and under the batch
+    report (one combined PDF)."""
     r = client.get("/")
     assert r.status_code == 200
     text = r.text
@@ -392,9 +393,11 @@ def test_landing_save_as_pdf_buttons(client):
     assert 'id="scanBoxOut"' in text
     assert 'id="fixBoxOut"' in text
     assert 'id="mergeOut"' in text
+    assert 'id="batchPdfBtn"' in text
+    assert "saveBatchPdf()" in text
     # Hidden until a result renders: 10 original + 35 generated + scan
-    # box + fix box + merge run = 48.
-    assert text.count('style="display:none;margin-top:8px"') == 48
+    # box + fix box + merge run + batch report = 49.
+    assert text.count('style="display:none;margin-top:8px"') == 49
     assert "function downloadPdf(" in text
     assert "function printResult(" in text
     assert "window.print()" in text

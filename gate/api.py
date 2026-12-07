@@ -7,7 +7,7 @@ POST /scan/try  {files: [ملف واحد حتى 10KB]} -> {verdict, counts, find
   تجربة مجانية بلا مفتاح وبلا فوترة؛ حد المتصفح 5 محاولات، وسقف احتياطي
   20 محاولة يومياً لكل IP (مجزّأ بـ SHA-256)
 POST /scan  {files: [{path, content}]} -> {verdict, counts, findings}
-POST /scan/batch  {files: [{path, content}]} (حتى 100 ملف) ->
+POST /scan/batch  {files: [{path, content}]} (بلا حد لعدد الملفات) ->
   {total, clean_count, quarantined_count, skipped, survivors, quarantine,
    fix_offer, summary_ar, summary_en, report_markdown} — فحص جماعي تلقائي
   مع قائمة عزل ظاهرة (لا يُخفى أي ملف فيه مشكلة أبداً)
@@ -59,22 +59,28 @@ import html as _html
 import json
 import logging
 import os
+import threading
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
 from . import (assurance, attest, billing, catalog_i18n, dashboard,
                detectors, fixer,
-               github_bot, mcp_firewall, mcp_shield, merges, oauth, pipelines,
+               github_bot, jobs, mcp_firewall, mcp_shield, merges, oauth, pipelines,
                provenance, referrals, report, store, suite_b, suite_c,
                suite_common, suite_d, suite_e, suite_f, telemetry, tools)
 from .pipelines import run_pipeline
 from .policy import load_policy, decide
 
-MAX_BATCH_FILES = 100
+SYNC_BATCH_LIMIT = 100
+# عتبة توجيه داخلية فقط — ليست حداً على المستخدم: الدفعة حتى 100 ملف
+# تعمل مباشرة داخل الطلب (سريعة)، والأكبر تعمل كمهمة خلفية (خيط +
+# تتبّع عبر GET /scan/batch/jobs/<id>) حتى لا ينقطع الطلب الطويل.
+# لا يوجد حد أعلى لعدد الملفات: قد ما تُرسل يُفحص.
 MAX_FILE_CHARS = 200000  # نفس حد الـ webhook — أكبر من ذلك يُتخطى بشفافية
 
 # MCP over HTTP على نفس الخدمة: يُنشأ تطبيق MCP هنا لأن FastAPI يحتاج
@@ -82,8 +88,21 @@ MAX_FILE_CHARS = 200000  # نفس حد الـ webhook — أكبر من ذلك �
 from mcp_server import mcp as _mcp
 _mcp_app = _mcp.http_app()
 
+
+@asynccontextmanager
+async def _lifespan(app):
+    """lifespan التطبيق: يعلّم مهام الدفعات العالقة من تشغيل سابق
+    'interrupted' (مات خيطها مع العملية السابقة)، ثم يفوّض لـ MCP."""
+    try:
+        jobs.mark_stale_interrupted()
+    except Exception:
+        logger.exception("mark_stale_interrupted failed")
+    async with _mcp_app.lifespan(app):
+        yield
+
+
 app = FastAPI(title="AI Code Security Gate", version="0.1.0",
-              lifespan=_mcp_app.lifespan,
+              lifespan=_lifespan,
               # FastAPI's native OpenTelemetry is OFF on purpose: its
               # telemetry middleware calls opentelemetry get_logger() with
               # positional args, which opentelemetry-api >= 1.46 rejects
@@ -220,7 +239,16 @@ def greet(name):
 <button id="scanPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveScanPdf()" data-i18n="savePdf">حفظ كـ PDF</button>
 <p id="tryDone" style="display:none"><span data-i18n="tryDone">انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.</span> <a href="#buyForm" data-i18n="tryBuyLink">اشترِ مفتاحك</a></p>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
-<p data-i18n="batchText">أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
+<p data-i18n="batchText">أرسل أي عدد من الملفات دفعة واحدة — بلا حد: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الدفعات الكبيرة تعمل كمهمة خلفية وتتابع تقدمها من قسم الدفعة أدناه، وتقريرها الكامل ملف PDF واحد. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
+<div class="tool-box" id="batchBox">
+<p data-i18n="batchUiIntro">اختر ملفات من جهازك — بلا حد لعدد الملفات. الملفات الكبيرة (فوق 200KB) تُتخطى وتظهر في التقرير دون أن تُخفى. الدفعات الكبيرة تعمل في الخلفية وتتابع تقدمها هنا مباشرة، وعند اكتمالها تنزّل تقريرها الكامل كملف PDF واحد.</p>
+<label for="batchFiles" data-i18n="batchFilesLabel">ملفات للفحص</label>
+<input type="file" id="batchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<br><br><button onclick="scanBatch()" data-i18n="batchScanBtn">افحص الدفعة</button>
+<p id="batchProgress" class="badge"></p>
+<pre id="batchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
+<button id="batchPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveBatchPdf()" data-i18n="batchDownloadPdf">تنزيل التقرير الكامل PDF</button>
+</div>
 <h2 data-i18n="shieldTitle">درع MCP — افحص التكوين قبل الاتصال</h2>
 <p data-i18n="shieldText">قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.</p>
 
@@ -394,7 +422,17 @@ const I18N = {
     how2: '<b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.',
     how3: '<b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.',
     batchTitle: 'الفحص الجماعي وقائمة العزل',
-    batchText: 'أرسل حتى 100 ملف دفعة واحدة: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
+    batchText: 'أرسل أي عدد من الملفات دفعة واحدة — بلا حد: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الدفعات الكبيرة تعمل كمهمة خلفية وتتابع تقدمها من قسم الدفعة أدناه، وتقريرها الكامل ملف PDF واحد. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.',
+    batchUiIntro: 'اختر ملفات من جهازك — بلا حد لعدد الملفات. الملفات الكبيرة (فوق 200KB) تُتخطى وتظهر في التقرير دون أن تُخفى. الدفعات الكبيرة تعمل في الخلفية وتتابع تقدمها هنا مباشرة، وعند اكتمالها تنزّل تقريرها الكامل كملف PDF واحد.',
+    batchFilesLabel: 'ملفات للفحص',
+    batchScanBtn: 'افحص الدفعة',
+    batchDownloadPdf: 'تنزيل التقرير الكامل PDF',
+    batchNoFiles: 'اختر ملفاً واحداً على الأقل.',
+    batchWorking: 'جارٍ فحص الدفعة…',
+    batchProgress: 'تم فحص {done} من {total} ملف…',
+    batchJobStarted: 'بدأت الدفعة كمهمة خلفية — تابع التقدم هنا.',
+    batchDone: 'اكتمل الفحص.',
+    batchFailed: 'تعذّر إكمال الفحص.',
     shieldTitle: 'درع MCP — افحص التكوين قبل الاتصال',
     shieldText: 'قبل أن يتصل وكيلك بأي خادم MCP خارجي، افحص ملف التكوين (mcp.json): تسميم أدوات في الأوصاف، استدعاء Shell في أمر الخادم، أسرار في متغيّرات البيئة، وصلاحيات مفرطة. النتيجة توصية واضحة: آمن للاتصال أو لا تتصل. هذا فحص صحّة ثابت قبل الاتصال فقط — لا يكشف خادماً يتحوّل إلى خبيث أثناء التشغيل. كل ملف mcp.json يُفحص تلقائياً أيضاً عبر /scan و /scan/batch.',
     dashTitle: 'مركز القيادة — لوحة تحكم الإدارة',
@@ -537,7 +575,17 @@ const I18N = {
     how2: '<b>The gate scans it:</b> looking for exposed secrets, SQL injection, command injection, eval/exec and more — with Semgrep, Gitleaks, Bandit and built-in detectors.',
     how3: '<b>It issues a verdict:</b> <b>PASS</b> means ready to ship, <b>WARN</b> passes with a warning, <b>FAIL</b> means merging is blocked — with a comment ready to post on the PR.',
     batchTitle: 'Batch scanning & quarantine list',
-    batchText: 'Send up to 100 files in one batch: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Auto-fix is optional: a complete assurance cycle (fix + re-scan + independent double verification + provenance record) at 25¢ per file that completes the cycle, only after you confirm before any charge. End-to-end cost per file from scan to completed fix: 30¢ (5¢ scan + 25¢ cycle). Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
+    batchText: 'Send any number of files in one batch — no limit: clean files pass, and any file with a problem (WARN or FAIL) goes on a visible quarantine list — never hidden, never merged — and you get a full report with the counts and a fix offer. Large batches run as background jobs — follow their progress in the batch section below, and download their full report as one PDF file. Auto-fix is optional: a complete assurance cycle (fix + re-scan + independent double verification + provenance record) at 25¢ per file that completes the cycle, only after you confirm before any charge. End-to-end cost per file from scan to completed fix: 30¢ (5¢ scan + 25¢ cycle). Fixing sends the file to an AI fixer (Gemini) to repair the detected issues.',
+    batchUiIntro: 'Choose files from your device — no limit on the number of files. Files over 200KB are skipped and listed in the report, never hidden. Large batches run in the background and you follow their progress right here; when done, download their full report as one PDF file.',
+    batchFilesLabel: 'Files to scan',
+    batchScanBtn: 'Scan batch',
+    batchDownloadPdf: 'Download full report (PDF)',
+    batchNoFiles: 'Choose at least one file.',
+    batchWorking: 'Scanning batch…',
+    batchProgress: 'Scanned {done} of {total} files…',
+    batchJobStarted: 'Batch started as a background job — follow progress here.',
+    batchDone: 'Scan complete.',
+    batchFailed: 'Batch could not be completed.',
     shieldTitle: 'MCP Shield — check the config before connecting',
     shieldText: 'Before your agent connects to any external MCP server, scan its config file (mcp.json): tool poisoning in descriptions, shell invocation in the server command, secrets in environment variables, and excessive permissions. The result is a clear recommendation: safe to connect, or do not connect. This is a static pre-connection hygiene check only — it cannot catch a server that turns malicious at runtime. Every mcp.json file is also scanned automatically via /scan and /scan/batch.',
     dashTitle: 'Command Center — management dashboard',
@@ -1050,6 +1098,181 @@ async function tryFixBox(){
   if (d === null) return;
   document.getElementById('fixBoxOut').textContent = JSON.stringify(d, null, 2);
   noteResult('fix', 'fixBoxOut', d);
+  if (d.fixed !== undefined) LAST_BATCH_JOB = {kind: 'fix', jobId: d.job_id || null, result: d};
+}
+
+// ---- الفحص الجماعي: بلا حد لعدد الملفات، مهمة خلفية + تقرير PDF واحد ----
+var LAST_BATCH_JOB = null;  // {kind: 'scan'|'fix', jobId, result}
+function batchSummaryText(d){
+  if (!d) return '';
+  return (lang === 'ar' ? (d.summary_ar || '') : (d.summary_en || ''));
+}
+function showBatchResult(d){
+  var out = document.getElementById('batchOut');
+  var lines = [batchSummaryText(d)];
+  if (d.quarantine && d.quarantine.length) {
+    lines.push((lang === 'ar' ? 'المعزولة:' : 'Quarantined:') + ' ' + d.quarantine.map(function(q){ return q.path + ' (' + q.verdict + ')'; }).join(', '));
+  }
+  if (d.skipped && d.skipped.length) {
+    lines.push((lang === 'ar' ? 'المتخطاة:' : 'Skipped:') + ' ' + d.skipped.map(function(s){ return s.path; }).join(', '));
+  }
+  out.textContent = lines.filter(Boolean).join('\n');
+}
+function readFilesAsText(fileList){
+  return Promise.all(Array.prototype.map.call(fileList, function(f){
+    return new Promise(function(resolve){
+      var r = new FileReader();
+      r.onload = function(){ resolve({path: f.name, content: String(r.result || '')}); };
+      r.onerror = function(){ resolve({path: f.name, content: ''}); };
+      r.readAsText(f);
+    });
+  }));
+}
+async function pollBatchJob(jobId, prog){
+  var key = toolKey();
+  for (var i = 0; i < 900; i++) {  // حتى ~30 دقيقة بفاصل ثانيتين
+    await new Promise(function(res){ setTimeout(res, 2000); });
+    try {
+      var r = await fetch('/scan/batch/jobs/' + encodeURIComponent(jobId), {headers: {'X-API-Key': key}});
+      var d = await r.json();
+      if (!r.ok) { prog.textContent = I18N[lang].batchFailed; return null; }
+      if (d.status === 'done') { return d.result; }
+      if (d.status === 'failed' || d.status === 'interrupted') {
+        prog.textContent = I18N[lang].batchFailed + (d.error ? ' ' + d.error : '');
+        return null;
+      }
+      prog.textContent = I18N[lang].batchProgress.replace('{done}', d.scanned_files).replace('{total}', d.total_files);
+    } catch (e) { /* خطأ شبكة عابر: نكمل الاستطلاع */ }
+  }
+  prog.textContent = I18N[lang].batchFailed;
+  return null;
+}
+async function scanBatch(){
+  var input = document.getElementById('batchFiles');
+  var prog = document.getElementById('batchProgress');
+  var out = document.getElementById('batchOut');
+  var key = toolKey();
+  if (!key) { out.textContent = I18N[lang].toolsNeedKey; return; }
+  if (!input.files || !input.files.length) { out.textContent = I18N[lang].batchNoFiles; return; }
+  prog.textContent = I18N[lang].batchWorking;
+  document.getElementById('batchPdfBtn').style.display = 'none';
+  LAST_BATCH_JOB = null;
+  var files;
+  try { files = await readFilesAsText(input.files); }
+  catch (e) { out.textContent = I18N[lang].tryError; return; }
+  try {
+    var r = await fetch('/scan/batch', {method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-API-Key': key},
+      body: JSON.stringify({files: files})});
+    var d = {};
+    try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { out.textContent = I18N[lang].toolsNoKey; return; }
+    if (r.status === 402 && d.detail && d.detail.message) {
+      out.textContent = d.detail.message + '\n' + JSON.stringify(d.detail, null, 2);
+      return;
+    }
+    if (r.status === 202 && d.job_id) {
+      prog.textContent = I18N[lang].batchJobStarted;
+      var result = await pollBatchJob(d.job_id, prog);
+      if (!result) return;
+      LAST_BATCH_JOB = {kind: 'scan', jobId: d.job_id, result: result};
+      prog.textContent = I18N[lang].batchDone;
+      showBatchResult(result);
+      document.getElementById('batchPdfBtn').style.display = '';
+      return;
+    }
+    if (!r.ok) {
+      out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2);
+      return;
+    }
+    LAST_BATCH_JOB = {kind: 'scan', jobId: d.job_id || null, result: d};
+    prog.textContent = I18N[lang].batchDone;
+    showBatchResult(d);
+    document.getElementById('batchPdfBtn').style.display = '';
+  } catch (e) { out.textContent = I18N[lang].tryError; }
+}
+function batchPdfRows(job){
+  var d = job.result;
+  var rows = [];
+  var title = job.kind === 'fix' ? 'Batch Fix Report — AI Code Security Gate' : 'Batch Scan Report — AI Code Security Gate';
+  rows.push([title, 16, true]);
+  rows.push(['Generated ' + new Date().toISOString(), 10, false]);
+  if (job.jobId) rows.push(['Job: ' + job.jobId, 10, false]);
+  if (job.kind === 'scan') {
+    rows.push(['Files received: ' + d.total + ' | Scanned: ' + (d.total - (d.skipped ? d.skipped.length : 0)) + ' | Clean: ' + d.clean_count + ' | Quarantined: ' + d.quarantined_count + ' | Skipped: ' + (d.skipped ? d.skipped.length : 0), 11, true]);
+    rows.push(['Quarantined files were NOT merged and NOT hidden.', 10, false]);
+    rows.push(['Clean files (PASS):', 12, true]);
+    (d.survivors || []).forEach(function(s){ rows.push([s.path + ' — PASS', 10, false]); });
+    if (!(d.survivors || []).length) rows.push(['(none)', 10, false]);
+    rows.push(['Quarantine list:', 12, true]);
+    (d.quarantine || []).forEach(function(q){
+      rows.push([q.path + ' — ' + q.verdict, 11, true]);
+      (q.findings || []).forEach(function(f){
+        rows.push(['  ' + (f.rule_id || '') + ' (' + (f.severity || '') + ', line ' + (f.line || '?') + '): ' + (f.message || ''), 9, false]);
+      });
+    });
+    if (!(d.quarantine || []).length) rows.push(['(none)', 10, false]);
+    rows.push(['Skipped files (over 200KB, listed, not hidden):', 12, true]);
+    (d.skipped || []).forEach(function(s){ rows.push([s.path + ' — ' + (s.reason || ''), 10, false]); });
+    if (!(d.skipped || []).length) rows.push(['(none)', 10, false]);
+    if (d.fix_offer) {
+      rows.push(['Follow-up — fix offer:', 12, true]);
+      rows.push([d.fix_offer.quarantined_count + ' quarantined file(s) x ' + d.fix_offer.price_per_file_cents + ' cents = ' + d.fix_offer.total_price_cents + ' cents maximum. Charged only per file that completes a full assurance cycle.', 10, false]);
+      rows.push(['Next step: call POST /scan/batch/fix with confirm=true, or use the Auto-Fix box below.', 10, false]);
+    }
+    if (d.billing) rows.push(['Charged: ' + (d.billing.charged_cents || 0) + ' cents', 10, false]);
+  } else {
+    rows.push(['Fixed: ' + (d.fixed ? d.fixed.length : 0) + ' | Still quarantined: ' + (d.still_quarantined ? d.still_quarantined.length : 0) + ' | Charged: ' + (d.charged_cents || 0) + ' cents', 11, true]);
+    rows.push(['Fixed files:', 12, true]);
+    (d.fixed || []).forEach(function(f){ rows.push([f.path + ' — fixed (' + (f.cycle_price_cents || 25) + ' cents)', 10, false]); });
+    if (!(d.fixed || []).length) rows.push(['(none)', 10, false]);
+    rows.push(['Still quarantined (no charge):', 12, true]);
+    (d.still_quarantined || []).forEach(function(f){ rows.push([f.path + ' — ' + (f.verdict || '') + ' — ' + (f.note || ''), 10, false]); });
+    if (!(d.still_quarantined || []).length) rows.push(['(none)', 10, false]);
+  }
+  return rows;
+}
+function saveBatchPdf(){
+  if (!LAST_BATCH_JOB) return;
+  var rows = batchPdfRows(LAST_BATCH_JOB);
+  var fname = 'ai-gate-batch-' + (LAST_BATCH_JOB.jobId || 'report') + '.pdf';
+  if (window.jspdf && window.jspdf.jsPDF) {
+    try {
+      var doc = new window.jspdf.jsPDF();
+      var y = 14;
+      rows.forEach(function(row){
+        doc.setFont('helvetica', row[2] ? 'bold' : 'normal');
+        doc.setFontSize(row[1]);
+        doc.splitTextToSize(row[0], 180).forEach(function(w){
+          if (y > 280) { doc.addPage(); y = 14; }
+          doc.text(w, 15, y); y += row[1] * 0.55 + 2;
+        });
+        y += 2;
+      });
+      doc.save(fname);
+      return;
+    } catch (e) { /* fall through to the print fallback */ }
+  }
+  printBatchReport(LAST_BATCH_JOB);
+}
+function printBatchReport(job){
+  var d = job.result;
+  var area = document.getElementById('pdfPrintArea');
+  if (!area) { area = document.createElement('div'); area.id = 'pdfPrintArea'; document.body.appendChild(area); }
+  var h = '<h2>' + escPdfHtml(job.kind === 'fix' ? 'تقرير الإصلاح الجماعي' : 'تقرير الفحص الجماعي') + '</h2>';
+  h += '<p>AI Code Security Gate — ' + escPdfHtml(new Date().toISOString()) + '</p>';
+  if (job.kind === 'scan') {
+    h += '<p><b>' + escPdfHtml(d.summary_ar || d.summary_en || '') + '</b></p>';
+    h += '<h3>الملفات السليمة</h3><ul>' + (d.survivors || []).map(function(s){ return '<li>' + escPdfHtml(s.path) + ' — PASS</li>'; }).join('') + '</ul>';
+    h += '<h3>قائمة العزل (لم تُدمج ولم تُخفَ)</h3><ul>' + (d.quarantine || []).map(function(q){ return '<li>' + escPdfHtml(q.path) + ' — ' + escPdfHtml(q.verdict) + '</li>'; }).join('') + '</ul>';
+    h += '<h3>الملفات المتخطاة</h3><ul>' + (d.skipped || []).map(function(s){ return '<li>' + escPdfHtml(s.path) + '</li>'; }).join('') + '</ul>';
+  } else {
+    h += '<p><b>' + escPdfHtml(d.summary_ar || d.summary_en || '') + '</b></p>';
+    h += '<h3>الملفات المُصلحة</h3><ul>' + (d.fixed || []).map(function(f){ return '<li>' + escPdfHtml(f.path) + '</li>'; }).join('') + '</ul>';
+    h += '<h3>ما زالت معزولة (بلا خصم)</h3><ul>' + (d.still_quarantined || []).map(function(f){ return '<li>' + escPdfHtml(f.path) + '</li>'; }).join('') + '</ul>';
+  }
+  area.innerHTML = h;
+  window.print();
 }
 
 // ---- Save as PDF (client-side jsPDF; window.print() fallback) ----
@@ -1462,59 +1685,24 @@ class BatchIn(BaseModel):
     files: list[FileIn] = []
 
 
-@app.post("/scan/batch")
-def scan_batch(payload: BatchIn, request: Request,
-               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
-    """فحص جماعي تلقائي حتى 100 ملف — يتطلب X-API-Key صالحاً (بدونه 401؛
-    لا تجربة مجانية). PASS → الناجون، WARN/FAIL → العزل (ظاهر دائماً مع
-    النتائج). الملف الأكبر من 200KB يُتخطى بشفافية في قائمة `skipped`
-    ولا يُخفى. يُخصم 5 سنت لكل ملف يُفحص (المجاني أولاً)؛ ويُتحقق من
-    الرصيد مسبقاً فيرجع 402 ولا يفحص شيئاً عند عدم كفايته."""
-    if len(payload.files) > MAX_BATCH_FILES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"too many files: max {MAX_BATCH_FILES} per batch, got {len(payload.files)}")
+def _execute_scan_batch(key_id: int | None, to_scan: list, skipped: list,
+                        total_files: int, via: str | None,
+                        job_id: str | None = None) -> dict:
+    """نفّذ فحص دفعة كاملاً وأرجع نتيجة POST /scan/batch نفسها.
+
+    يُستدعى مباشرة للدفعات الصغيرة، ومن خيط عامل للدفعات الكبيرة.
+    key_id=None تعني مكالمة موكَّلة من سوق (بلا مفتاح بوابة وبلا خصم).
+    job_id إن وُجد يُحدَّث تقدّمه كل 10 ملفات وعند الانتهاء.
+    """
     policy = load_policy()
-    to_scan = []
-    skipped = []
-    for f in payload.files:
-        if len(f.content) > MAX_FILE_CHARS:
-            skipped.append({"path": f.path,
-                            "reason": f"file too large ({len(f.content)} chars > "
-                                      f"{MAX_FILE_CHARS}) — skipped, not scanned, not hidden"})
-        else:
-            to_scan.append(f)
-
-    via = _marketplace_via(request)
     via_proxy = via is not None
-    if via_proxy:
-        key_row = None
-    else:
-        key_row = _require_key(x_api_key)
-        # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
-        free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
-        payable = max(0, len(to_scan) - free_left)
-        required = payable * billing.PRICE_PER_SCAN_CENTS
-        if key_row["balance_cents"] < required:
-            raise HTTPException(status_code=402, detail={
-                "error": "insufficient_balance",
-                "message": ("Batch not scanned: balance cannot cover the whole batch. "
-                            "Top up USDC to continue."),
-                "required_cents": required,
-                "available_cents": key_row["balance_cents"],
-                "free_scans_left": free_left,
-                "files_to_scan": len(to_scan),
-                "price_cents": billing.PRICE_PER_SCAN_CENTS,
-                "pay": billing.payment_instructions(
-                    key_row["balance_cents"], free_left)["pay"],
-            })
-
     survivors, quarantine = [], []
     charged_total = 0
+    scanned = 0
     for f in to_scan:
         if not via_proxy:
             try:
-                info = billing.charge(key_row["id"], endpoint="scan/batch")
+                info = billing.charge(key_id, endpoint="scan/batch")
             except billing.InsufficientBalance as e:
                 raise HTTPException(
                     status_code=402,
@@ -1528,9 +1716,13 @@ def scan_batch(payload: BatchIn, request: Request,
             quarantine.append({"path": f.path, "verdict": verdict,
                                "findings": findings,
                                "fix_price_cents": fixer.CYCLE_PRICE_CENTS})
+        scanned += 1
+        if job_id and (scanned % 10 == 0 or scanned == len(to_scan)):
+            jobs.update_progress(job_id, scanned, len(survivors),
+                                 len(quarantine), len(skipped), charged_total)
 
     if not via_proxy:
-        telemetry.record_batch_scan(key_row["id"], len(to_scan),
+        telemetry.record_batch_scan(key_id, len(to_scan),
                                     len(survivors), quarantine)
 
     fix_offer = {
@@ -1543,7 +1735,7 @@ def scan_batch(payload: BatchIn, request: Request,
                  "Call POST /scan/batch/fix with confirm=true."),
     }
     result = {
-        "total": len(payload.files),
+        "total": total_files,
         "clean_count": len(survivors),
         "quarantined_count": len(quarantine),
         "skipped": skipped,
@@ -1557,18 +1749,126 @@ def scan_batch(payload: BatchIn, request: Request,
                        + (f", {len(skipped)} skipped (over 200KB, listed, not hidden)."
                           if skipped else ".")),
         "report_markdown": _batch_report_markdown(
-            len(payload.files), len(to_scan), len(survivors), len(quarantine),
+            total_files, len(to_scan), len(survivors), len(quarantine),
             skipped, survivors, quarantine, fix_offer),
     }
     if via_proxy:
         result["billing"] = {"via": via, "charged_cents": charged_total,
                              "note": f"billed by {via}"}
     else:
-        fresh = billing.verify_key(x_api_key)
+        fresh = billing.get_key_by_id(key_id)
         info = billing.balance_info(fresh)
         info["charged_cents"] = charged_total
         result["billing"] = info
     return result
+
+
+def _scan_job_worker(job_id: str, key_id: int, to_scan: list, skipped: list,
+                     total_files: int) -> None:
+    """خيط عامل دفعة كبيرة: ينفّذ الفحص ويختم المهمة done/failed."""
+    try:
+        result = _execute_scan_batch(key_id, to_scan, skipped, total_files,
+                                     via=None, job_id=job_id)
+        jobs.finish_job(job_id, "done", result)
+    except Exception as e:  # noqa: BLE001 — المهمة يجب أن تنتهي بحالة لا أن تموت صامتة
+        logger.exception("batch job %s failed", job_id)
+        jobs.finish_job(job_id, "failed", None, error=str(e))
+
+
+@app.post("/scan/batch")
+def scan_batch(payload: BatchIn, request: Request,
+               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """فحص جماعي تلقائي بلا حد لعدد الملفات — يتطلب X-API-Key صالحاً
+    (بدونه 401؛ لا تجربة مجانية). PASS → الناجون، WARN/FAIL → العزل
+    (ظاهر دائماً مع النتائج). الملف الأكبر من 200KB يُتخطى بشفافية في
+    قائمة `skipped` ولا يُخفى. يُخصم 5 سنت لكل ملف يُفحص (المجاني
+    أولاً)؛ ويُتحقق من الرصيد مسبقاً فيرجع 402 ولا يفحص شيئاً عند عدم
+    كفايته. الدفعة حتى 100 ملف تعمل مباشرة وتُرجع النتيجة فوراً (مع
+    job_id للتتبع)؛ الأكبر تعمل كمهمة خلفية وتُرجع 202 مع job_id،
+    وتُتابَع عبر GET /scan/batch/jobs/<id>."""
+    to_scan = []
+    skipped = []
+    for f in payload.files:
+        if len(f.content) > MAX_FILE_CHARS:
+            skipped.append({"path": f.path,
+                            "reason": f"file too large ({len(f.content)} chars > "
+                                      f"{MAX_FILE_CHARS}) — skipped, not scanned, not hidden"})
+        else:
+            to_scan.append(f)
+
+    via = _marketplace_via(request)
+    via_proxy = via is not None
+    if via_proxy:
+        # المكالمات الموكَّلة بلا مفتاح بوابة: تعمل مباشرة كما قبل، بلا مهمة.
+        return _execute_scan_batch(None, to_scan, skipped,
+                                   len(payload.files), via)
+
+    key_row = _require_key(x_api_key)
+    # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
+    free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
+    payable = max(0, len(to_scan) - free_left)
+    required = payable * billing.PRICE_PER_SCAN_CENTS
+    if key_row["balance_cents"] < required:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_balance",
+            "message": ("Batch not scanned: balance cannot cover the whole batch. "
+                        "Top up USDC to continue."),
+            "required_cents": required,
+            "available_cents": key_row["balance_cents"],
+            "free_scans_left": free_left,
+            "files_to_scan": len(to_scan),
+            "price_cents": billing.PRICE_PER_SCAN_CENTS,
+            "pay": billing.payment_instructions(
+                key_row["balance_cents"], free_left)["pay"],
+        })
+
+    job_id = jobs.create_job(key_row["id"], "scan", len(to_scan))
+    if len(to_scan) <= SYNC_BATCH_LIMIT:
+        result = _execute_scan_batch(key_row["id"], to_scan, skipped,
+                                     len(payload.files), via=None,
+                                     job_id=job_id)
+        jobs.finish_job(job_id, "done", result)
+        result["job_id"] = job_id
+        return result
+    thread = threading.Thread(
+        target=_scan_job_worker,
+        args=(job_id, key_row["id"], to_scan, skipped, len(payload.files)),
+        daemon=True)
+    thread.start()
+    return JSONResponse(status_code=202, content={
+        "job_id": job_id,
+        "kind": "scan",
+        "status": "queued",
+        "total_files": len(to_scan),
+        "skipped_count": len(skipped),
+        "status_url": f"/scan/batch/jobs/{job_id}",
+        "message": ("Batch started as a background job — poll "
+                    "GET /scan/batch/jobs/<job_id> for progress and the result."),
+    })
+
+
+@app.get("/scan/batch/jobs")
+def list_batch_jobs(request: Request,
+                    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+                    limit: int = Query(default=20, ge=1, le=100)):
+    """أحدث مهام الدفعات الجماعية لمفتاحك، الأحدث أولاً (بحد أقصى 100)."""
+    key_row = _require_key(x_api_key)
+    return {"jobs": jobs.list_jobs(key_row["id"], limit=limit)}
+
+
+@app.get("/scan/batch/jobs/{job_id}")
+def get_batch_job(job_id: str, request: Request,
+                  x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """حالة مهمة دفعة واحدة + تقدّمها الحي + نتيجتها الكاملة عند اكتمالها.
+
+    status: queued / running / done / failed / interrupted. مهمة مفتاح
+    آخر تبدو غير موجودة (404) — تماماً مثل الدمج.
+    """
+    key_row = _require_key(x_api_key)
+    job = jobs.get_job(job_id)
+    if job is None or job["key_id"] != key_row["id"]:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
 
 
 class FixFileIn(BaseModel):
@@ -1591,7 +1891,9 @@ def fix_batch(payload: BatchFixIn, request: Request,
     Bandit/Semgrep عند توفرها) + سجل إثبات مرتبط بالهاش. يتطلب X-API-Key.
     بلا confirm=true يرجع عرض السعر فقط دون خصم أو إصلاح. مع confirm=true:
     يُخصم 25 سنت فقط عما يكمل الدورة كاملة — ما يفشل في أي خطوة يبقى في
-    العزل مجاناً."""
+    العزل مجاناً. بلا حد لعدد الملفات: الدفعة حتى 100 ملف تعمل مباشرة،
+    والأكبر تعمل كمهمة خلفية (202 + job_id) تُتابَع عبر
+    GET /scan/batch/jobs/<id>."""
     via_proxy = _marketplace_via(request) is not None
     key_row = None if via_proxy else _require_key(x_api_key)
     price = fixer.CYCLE_PRICE_CENTS
@@ -1651,35 +1953,71 @@ def fix_batch(payload: BatchFixIn, request: Request,
                 "pay": billing.payment_instructions(fresh["balance_cents"], 0)["pay"],
             })
 
+    if via_proxy:
+        # المكالمات الموكَّلة: تعمل مباشرة كما قبل، بلا مهمة.
+        return _execute_fix_batch(None, payload.files, price, True)
+    if n <= SYNC_BATCH_LIMIT:
+        job_id = jobs.create_job(key_row["id"], "fix", n)
+        result = _execute_fix_batch(key_row["id"], payload.files, price,
+                                    False, job_id)
+        jobs.finish_job(job_id, "done", result)
+        result["job_id"] = job_id
+        return result
+    job_id = jobs.create_job(key_row["id"], "fix", n)
+    thread = threading.Thread(
+        target=_fix_job_worker,
+        args=(job_id, key_row["id"], payload.files, price),
+        daemon=True)
+    thread.start()
+    return JSONResponse(status_code=202, content={
+        "job_id": job_id,
+        "kind": "fix",
+        "status": "queued",
+        "total_files": n,
+        "status_url": f"/scan/batch/jobs/{job_id}",
+        "message": ("Fix batch started as a background job — poll "
+                    "GET /scan/batch/jobs/<job_id> for progress and the result."),
+    })
+
+
+def _execute_fix_batch(key_id: int | None, files: list, price: int,
+                       via_proxy: bool, job_id: str | None = None) -> dict:
+    """نفّذ دورات إصلاح جماعية وأرجع نتيجة POST /scan/batch/fix نفسها.
+
+    يُستدعى مباشرة للدفعات الصغيرة، ومن خيط عامل للدفعات الكبيرة.
+    key_id=None تعني مكالمة موكَّلة من سوق (بلا مفتاح بوابة وبلا خصم).
+    """
     policy = load_policy()
+    n = len(files)
     fixed, still = [], []
     charged_total = 0
     files_charged = 0
     quota_hit = False
-    for f in payload.files:
+
+    def _fix_one(f):
+        nonlocal charged_total, files_charged, quota_hit
         if quota_hit:
             still.append({"path": f.path, "verdict": "FAIL",
                           "findings": f.findings or _scan_text(f.path, f.content),
                           "note": "fixer quota exhausted — try again later, no charge"})
-            continue
+            return
         findings = f.findings if f.findings is not None else _scan_text(f.path, f.content)
         # الدورة المكتملة نفسها (gate/assurance.py) — يشاركها بوت GitHub.
         try:
             result = assurance.run_assurance_cycle(
                 f.path, f.content, findings, policy,
-                key_id=(key_row["id"] if key_row else None),
-                via_proxy=via_proxy)
+                key_id=key_id, via_proxy=via_proxy)
         except fixer.FixerQuotaExhausted:
             quota_hit = True
             still.append({"path": f.path,
                           "verdict": decide(findings, policy)["verdict"],
                           "findings": findings,
                           "note": "fixer quota exhausted — try again later, no charge"})
-            continue
+            return
         if result["status"] == "clean":
             fixed.append({"path": f.path, "content": f.content,
                           "note": "already clean — no fix needed, no charge"})
-            continue
+            return
         if result["status"] == "still":
             entry = {"path": f.path, "verdict": result["verdict"],
                      "findings": result["findings"], "note": result["note"]}
@@ -1688,7 +2026,7 @@ def fix_batch(payload: BatchFixIn, request: Request,
             if "verified_by" in result:
                 entry["verified_by"] = result["verified_by"]
             still.append(entry)
-            continue
+            return
         # الدورة مكتملة: الخصم وسجل الإثبات تمّا داخل run_assurance_cycle.
         charged_total += result["charged_cents"]
         files_charged += 1
@@ -1699,11 +2037,18 @@ def fix_batch(payload: BatchFixIn, request: Request,
                       "provenance_record_id": result["provenance_record_id"],
                       "provenance_record_hash": result["provenance_record_hash"]})
         if not via_proxy:
-            telemetry.record_cycle_completed(key_row["id"], f.path)
+            telemetry.record_cycle_completed(key_id, f.path)
+
+    for f in files:
+        _fix_one(f)
+        done = len(fixed) + len(still)
+        if job_id and (done % 10 == 0 or done == n):
+            jobs.update_progress(job_id, done, len(fixed), len(still), 0,
+                                 charged_total)
     if via_proxy:
         balance = {"balance_cents": 0}
     else:
-        balance = billing.balance_info(billing.verify_key(x_api_key))
+        balance = billing.balance_info(billing.get_key_by_id(key_id))
     return {
         "fixed": fixed,
         "still_quarantined": still,
@@ -1718,6 +2063,16 @@ def fix_batch(payload: BatchFixIn, request: Request,
                        f"Files that did not complete the cycle stayed in quarantine "
                        f"at no charge."),
     }
+
+
+def _fix_job_worker(job_id: str, key_id: int, files: list, price: int) -> None:
+    """خيط عامل دفعة إصلاح كبيرة: ينفّذ الدورات ويختم المهمة done/failed."""
+    try:
+        result = _execute_fix_batch(key_id, files, price, False, job_id)
+        jobs.finish_job(job_id, "done", result)
+    except Exception as e:  # noqa: BLE001 — المهمة يجب أن تنتهي بحالة لا أن تموت صامتة
+        logger.exception("fix job %s failed", job_id)
+        jobs.finish_job(job_id, "failed", None, error=str(e))
 
 
 class GitHubWebhookIn(BaseModel):

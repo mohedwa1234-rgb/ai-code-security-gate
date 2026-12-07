@@ -50,7 +50,9 @@ PRICE_BY_ID["fix"] = 25
 VALID_TOOL_IDS = frozenset(PRICE_BY_ID)
 
 MAX_NAME_LEN = 100
-MAX_TOOLS_PER_MERGE = 41
+# بلا حد ثابت لعدد أدوات الدمج: السقف هو كل الأدوات القابلة للدمج في
+# الكتالوج (اليوم 41) — أداة جديدة في الكتالوج لا تُحجب عن الدمج أبداً.
+MAX_TOOLS_PER_MERGE = len(PRICE_BY_ID)
 
 _ORIGINAL_NINE = {t["id"] for t in tools.CATALOG}
 

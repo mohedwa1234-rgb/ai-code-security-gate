@@ -105,11 +105,34 @@ def test_batch_oversized_skipped_transparently(client):
     assert "big.py" in b["report_markdown"]
 
 
-def test_batch_over_100_files_400(client):
-    files = [{"path": f"f{i}.py", "content": "x = 1"} for i in range(101)]
-    r = client.post("/scan/batch", json={"files": files})
-    assert r.status_code == 400
-    assert "100" in r.json()["detail"]
+def test_batch_over_100_files_now_a_job(client):
+    """بلا حد 100: 150 ملفاً تعمل كمهمة خلفية (202 + job_id)."""
+    key, key_id = _make_key()
+    billing.credit(key_id, 1000)  # 150 files: 20 free + 130 x 5c
+    files = [{"path": f"f{i}.py", "content": "x = 1"} for i in range(150)]
+    r = client.post("/scan/batch", json={"files": files},
+                    headers={"X-API-Key": key})
+    assert r.status_code == 202, r.text
+    b = r.json()
+    assert b["job_id"].startswith("job_")
+    assert b["status"] == "queued"
+    assert b["total_files"] == 150
+    assert b["status_url"] == f"/scan/batch/jobs/{b['job_id']}"
+    # المهمة تكتمل في الخلفية — نستطلع حتى done
+    import time
+    job = None
+    for _ in range(50):
+        g = client.get(f"/scan/batch/jobs/{b['job_id']}",
+                       headers={"X-API-Key": key})
+        assert g.status_code == 200
+        job = g.json()
+        if job["status"] == "done":
+            break
+        time.sleep(0.1)
+    assert job["status"] == "done"
+    assert job["result"]["total"] == 150
+    assert job["result"]["clean_count"] == 150
+    assert job["result"]["quarantined_count"] == 0
 
 
 def test_batch_with_key_uses_free_then_charges(client):
