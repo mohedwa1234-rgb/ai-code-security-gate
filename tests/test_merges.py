@@ -308,6 +308,11 @@ def test_landing_has_merge_section(client):
     assert "createMerge" in r.text
     assert "unlinkMerge" in r.text
     assert "runMerge" in r.text
+    # The merge section sits at the TOP of the page: right under the
+    # header/hero, before the scan try-it box and the first tool box.
+    assert r.text.index('id="mergeSection"') < r.text.index('id="scanBtn"')
+    assert (r.text.index('id="mergeSection"')
+            < r.text.index('id="tool-prompt-gate"'))
     for tool_id in ALL_TOOL_IDS:
         assert f'data-merge-tool="{tool_id}"' in r.text, tool_id
 

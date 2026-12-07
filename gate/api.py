@@ -203,6 +203,7 @@ code{word-break:break-all}
 <li data-i18n="how2"><b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.</li>
 <li data-i18n="how3"><b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.</li>
 </ol>
+<!--MERGE_SECTION-->
 <h2 data-i18n="tryTitle">جرّب الفحص — 5 فحوصات مجانية</h2>
 <p data-i18n="tryText">الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.</p>
 <p id="tryLeft" class="badge"></p>
@@ -1129,8 +1130,8 @@ fillWallet();
 applyLang();
 loadToolKey();
 loadMyLinks();
+loadMerges();
 </script>
-<!--MERGE_SECTION-->
 <h2 data-i18n="trustTitle">الثقة والخصوصية</h2>
 <p data-i18n="trustText">يُفحص كودك في الذاكرة فقط ولا يُحفَظ أبداً؛ ما يُسجَّل هو البصمات (hashes) والنتائج فقط، وتُحفَظ مفاتيح الـ API مجزّأة (hashed)، ولا تُحفَظ محتويات الملفات.</p>
 <p data-i18n="founderStory">[قصة المؤسس — مساحة محجوزة: يكتبها المؤسس]</p>
@@ -2882,8 +2883,8 @@ _MERGE_HTML = None
 
 
 def _landing_merge_html() -> str:
-    """قسم دمج الأدوات في أسفل الصفحة الرئيسية: زر بسهم منسدل يفتح
-    قائمة منسدلة (checkboxes) بكل الأدوات الـ 41 — يختار العميل أدواته
+    """قسم دمج الأدوات في أعلى الصفحة الرئيسية، تحت الترويسة مباشرة:
+    زر بسهم منسدل يفتح قائمة منسدلة (checkboxes) بكل الأدوات الـ 41 — يختار العميل أدواته
     ويسمّي المجموعة ويدمجها. الدمج خاص بمفتاحه فقط (جدول merges
     منطاق بـ key_id) ويفك الربط يدوياً بزر Unlink لكل مجموعة."""
     global _MERGE_HTML
@@ -2991,9 +2992,8 @@ async function unlinkMerge(id){{
     if (r.ok) {{ document.getElementById('mergeMsg').textContent = I18N[lang].mergeDeleted; loadMerges(); }}
   }} catch (e) {{}}
 }}
-// هذا القسم بعد السكربت الرئيسي، فيُترجم ويُحمَّل عند ظهوره.
-applyLang();
-loadMerges();
+// التهيئة (applyLang و loadMerges) تتم في السكربت الرئيسي في نهاية
+// الصفحة — هذا القسم الآن في أعلى الصفحة، قبل تعريفها.
 </script>'''
     return _MERGE_HTML
 

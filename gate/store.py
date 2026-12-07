@@ -1402,8 +1402,8 @@ html[dir="ltr"] .modal-box .close{left:auto;right:10px}
 __MODALS____PIPELINE_MODALS__
 <div class="keystrip">
 <h2>دمج الأدوات — Merge tools</h2>
-<p>ادمج أي أدوات مع بعض في مجموعة خاصة بمفتاحك أنت فقط، وتشغّلها باستدعاء واحد — من قسم الدمج في أسفل الصفحة الرئيسية. <a href="/#mergeSection">افتح قسم الدمج ←</a></p>
-<p>Merge any tools into a private group for your key only, and run it with one call — from the merge section at the bottom of the home page. <a href="/#mergeSection">Open the merge section →</a></p>
+<p>ادمج أي أدوات مع بعض في مجموعة خاصة بمفتاحك أنت فقط، وتشغّلها باستدعاء واحد — من قسم الدمج في أعلى الصفحة الرئيسية. <a href="/#mergeSection">افتح قسم الدمج ←</a></p>
+<p>Merge any tools into a private group for your key only, and run it with one call — from the merge section at the top of the home page. <a href="/#mergeSection">Open the merge section →</a></p>
 </div>
 <div class="keystrip">
 <h2 data-i18n="buyTitle">كيف تحصل على مفتاح؟</h2>
