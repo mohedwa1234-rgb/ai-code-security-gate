@@ -194,6 +194,8 @@ code{word-break:break-all}
 @media print{body *{visibility:hidden!important}#pdfPrintArea{display:block!important;visibility:visible!important;position:absolute;top:0;left:0;width:100%}#pdfPrintArea *{visibility:visible!important}}</style></head><body>
 <div class="top"><h1>🛡️ AI Code Security Gate</h1>
 <button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
+<p style="margin:12px 0 2px"><a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="height:40px;width:auto"></a></p>
+<p style="margin:2px 0"><b>تقييم مستقل 100/100 على mcptry</b></p>
 <p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
