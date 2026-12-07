@@ -55,6 +55,7 @@ POST /affiliate/payout  (X-Admin-Token) {code, amount_cents, tx_hash}
 from __future__ import annotations
 import hashlib
 import hmac
+import html as _html
 import json
 import logging
 import os
@@ -66,7 +67,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
 from . import (assurance, attest, billing, dashboard, detectors, fixer,
-               github_bot, mcp_firewall, mcp_shield, oauth, pipelines,
+               github_bot, mcp_firewall, mcp_shield, merges, oauth, pipelines,
                provenance, referrals, report, store, suite_b, suite_c,
                suite_common, suite_d, suite_e, suite_f, telemetry, tools)
 from .pipelines import run_pipeline
@@ -349,6 +350,8 @@ def greet(name):
 <button id="brandPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('brand')" data-i18n="savePdf">حفظ كـ PDF</button>
 </div>
 
+<!--EXTRA_TOOLS-->
+
 <h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
 <p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
 <div id="buySoon" style="display:none"><p data-i18n="buySoon">الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.</p></div>
@@ -407,6 +410,27 @@ const I18N = {
     toolsEmpty: 'املأ الحقول المطلوبة أولاً.',
     toolsResultHere: 'النتيجة ستظهر هنا…',
     savePdf: 'حفظ كـ PDF',
+    extraToolsTitle: 'باقي أدوات الوكلاء — 30 أداة جديدة + 5 حزم عمل',
+    extraToolsIntro: 'كل أداة أدناه صندوق تجربة حقيقي بمفتاحك — املأ الحقول واضغط «جرّب الأداة». الفحص والإصلاح لهما صندوقاهما الخاصان أدناه أيضاً.',
+    mergeTitle: 'دمج الأدوات — مجموعتك الخاصة',
+    mergeIntro: 'اختر أدوات وادمجها في مجموعة واحدة تشتغل باستدعاء واحد — الدمج خاص بمفتاحك أنت فقط، ولا يؤثر على أي عميل آخر، وتستطيع فك الربط يدوياً في أي وقت.',
+    mergeToggle: 'دمج الأدوات',
+    mergeNameLabel: 'اسم المجموعة',
+    mergeNamePh: 'مثال: فحص أمني كامل',
+    mergePickTools: 'اختر الأدوات المراد دمجها:',
+    mergeCreate: 'ادمج المجموعة',
+    mergeMyMerges: 'مجموعاتي',
+    mergeRun: 'تشغيل',
+    mergeUnlink: 'فك الربط',
+    mergeInputsLabel: 'مدخلات كل أداة (JSON — اختياري)',
+    mergeInputsPh: '{"delegation-chain": {"chain": ["a", "b"], "action": "read"}}',
+    mergeFailFast: 'أوقف عند أول خطأ (fail_fast)',
+    mergeNoMerges: 'لا مجموعات بعد — أنشئ أول مجموعة لك أعلاه.',
+    mergeCreated: 'تم إنشاء المجموعة.',
+    mergeDeleted: 'تم فك الربط وحذف المجموعة.',
+    mergeNeedTools: 'اختر أداة واحدة على الأقل.',
+    mergeLoadError: 'تعذر تحميل المجموعات — حاول مجدداً.',
+    mergeToolsWord: 'أدوات',
     tTitlePromptGate: 'بوابة حماية الأوامر — 1¢',
     tDescPromptGate: 'تنقية البريد والهاتف والبطاقات والأسرار من النص، وحظر عبارات حقن الأوامر.',
     tTitleMemory: 'الذاكرة المؤسسية — 2¢ لكل عملية',
@@ -514,6 +538,27 @@ const I18N = {
     toolsEmpty: 'Fill in the required fields first.',
     toolsResultHere: 'The result will appear here…',
     savePdf: 'Save as PDF',
+    extraToolsTitle: 'More agent tools — 30 new tools + 5 pipelines',
+    extraToolsIntro: 'Every tool below is a real try-it box on your key — fill the fields and press "Try the tool". Scan and fix have their own boxes below too.',
+    mergeTitle: 'Merge tools — your own group',
+    mergeIntro: 'Pick tools and merge them into one group that runs with a single call — the merge belongs to your key only, never affects any other customer, and you can unlink it manually at any time.',
+    mergeToggle: 'Merge tools',
+    mergeNameLabel: 'Group name',
+    mergeNamePh: 'e.g. full security check',
+    mergePickTools: 'Pick the tools to merge:',
+    mergeCreate: 'Merge the group',
+    mergeMyMerges: 'My groups',
+    mergeRun: 'Run',
+    mergeUnlink: 'Unlink',
+    mergeInputsLabel: 'Per-tool inputs (JSON — optional)',
+    mergeInputsPh: '{"delegation-chain": {"chain": ["a", "b"], "action": "read"}}',
+    mergeFailFast: 'Stop at the first failure (fail_fast)',
+    mergeNoMerges: 'No groups yet — create your first group above.',
+    mergeCreated: 'Group created.',
+    mergeDeleted: 'Group unlinked and deleted.',
+    mergeNeedTools: 'Pick at least one tool.',
+    mergeLoadError: 'Could not load the groups — try again.',
+    mergeToolsWord: 'tools',
     tTitlePromptGate: 'Prompt Security & PII Gate — 1¢',
     tDescPromptGate: 'Redacts emails, phones, cards and secrets from text; blocks prompt-injection phrases.',
     tTitleMemory: 'Agent Context Memory — 2¢ per operation',
@@ -866,6 +911,103 @@ function tryBrand(){
   callTool('brand', {extracted_colors: colors}, 'brandOut');
 }
 
+// ---- صناديق التجربة المولّدة للأدوات الـ 30 + خطوط الأنابيب الـ 5 ----
+// تقرأ الحقول من الصندوق نفسه (data-param / data-type) وتبني حمولة JSON،
+// ثم تستدعي المسار الحقيقي بمفتاح المستخدم — مثل callTool تماماً.
+async function tryGenericBox(toolId, endpoint, boxId, outId){
+  const box = document.getElementById(boxId);
+  const out = document.getElementById(outId);
+  const key = toolKey();
+  if (!key) { out.textContent = I18N[lang].toolsNeedKey; return; }
+  const payload = {};
+  let bad = null;
+  box.querySelectorAll('[data-param]').forEach(function(el){
+    if (bad) return;
+    const name = el.getAttribute('data-param');
+    const type = el.getAttribute('data-type');
+    const req = el.getAttribute('data-required') === '1';
+    if (type === 'boolean') { payload[name] = el.checked; return; }
+    const v = (el.value || '').trim();
+    if (!v) { if (req) bad = name; return; }
+    try {
+      if (type === 'integer') {
+        const n = parseInt(v, 10);
+        if (isNaN(n)) { bad = name; return; }
+        payload[name] = n;
+      } else if (type === 'list' || type === 'list[string]' || type === 'list[str]') {
+        payload[name] = v.startsWith('[') ? JSON.parse(v)
+          : v.split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+      } else if (type === 'object' || type === 'list[object]') {
+        payload[name] = JSON.parse(v);
+      } else {
+        payload[name] = v;
+      }
+    } catch (e) { bad = name; }
+  });
+  if (bad) { out.textContent = I18N[lang].toolsEmpty + ' (' + bad + ')'; return; }
+  out.textContent = I18N[lang].toolsWorking;
+  try {
+    const r = await fetch(endpoint, {method:'POST',
+      headers:{'Content-Type':'application/json','X-API-Key':key},
+      body: JSON.stringify(payload)});
+    let d = {};
+    try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { out.textContent = I18N[lang].toolsNoKey; return; }
+    if (r.status === 402 && d.detail && d.detail.message) {
+      out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2);
+      return;
+    }
+    if (!r.ok) {
+      out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2);
+      return;
+    }
+    out.textContent = JSON.stringify(d, null, 2);
+    noteResult(toolId, outId, d);
+  } catch (e) { out.textContent = I18N[lang].tryError; }
+}
+async function _postWithKey(endpoint, payload, outId){
+  const out = document.getElementById(outId);
+  const key = toolKey();
+  if (!key) { out.textContent = I18N[lang].toolsNeedKey; return null; }
+  out.textContent = I18N[lang].toolsWorking;
+  try {
+    const r = await fetch(endpoint, {method:'POST',
+      headers:{'Content-Type':'application/json','X-API-Key':key},
+      body: JSON.stringify(payload)});
+    let d = {};
+    try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { out.textContent = I18N[lang].toolsNoKey; return null; }
+    if (r.status === 402 && d.detail && d.detail.message) {
+      out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2);
+      return null;
+    }
+    if (!r.ok) {
+      out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2);
+      return null;
+    }
+    return d;
+  } catch (e) { out.textContent = I18N[lang].tryError; return null; }
+}
+async function tryScanBox(){
+  const code = val('scanBoxCode');
+  if (!code) return emptyOut('scanBoxOut');
+  const path = val('scanBoxPath') || 'app.py';
+  const d = await _postWithKey('/scan', {files: [{path: path, content: code}]}, 'scanBoxOut');
+  if (d === null) return;
+  document.getElementById('scanBoxOut').textContent = JSON.stringify(d, null, 2);
+  noteResult('scan', 'scanBoxOut', d);
+}
+async function tryFixBox(){
+  const code = val('fixBoxCode');
+  if (!code) return emptyOut('fixBoxOut');
+  const path = val('fixBoxPath') || 'app.py';
+  const confirm = document.getElementById('fixBoxConfirm').checked;
+  const d = await _postWithKey('/scan/batch/fix', {files: [{path: path, content: code}], confirm: confirm}, 'fixBoxOut');
+  if (d === null) return;
+  document.getElementById('fixBoxOut').textContent = JSON.stringify(d, null, 2);
+  noteResult('fix', 'fixBoxOut', d);
+}
+
 // ---- Save as PDF (client-side jsPDF; window.print() fallback) ----
 // The button for a box stays hidden until that box renders a real result:
 // noteResult() is called only on a successful API response (scanTry /
@@ -889,7 +1031,9 @@ var PDF_OUT_BTN = {out: 'scanPdfBtn', pgOut: 'pgPdfBtn', memOut: 'memPdfBtn',
 var LAST_RESULTS = {};
 function noteResult(toolId, outId, data){
   LAST_RESULTS[toolId] = {tool: toolId, data: data, at: new Date().toISOString()};
-  var btn = document.getElementById(PDF_OUT_BTN[outId]);
+  // Generic boxes name their PDF button <outId>PdfBtn (e.g. genOut-xPdfBtn);
+  // the 9 original boxes keep the explicit PDF_OUT_BTN map.
+  var btn = document.getElementById(PDF_OUT_BTN[outId] || (outId + 'PdfBtn'));
   if (btn) btn.style.display = '';
 }
 function pdfSlug(s){ return String(s || 'result').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'result'; }
@@ -918,7 +1062,7 @@ function pdfEntry(toolId, data, at){
   if (proof === undefined || proof === null) proof = JSON.stringify(d, null, 2);
   if (typeof proof !== 'string') proof = JSON.stringify(proof, null, 2);
   return {
-    title: PDF_TOOL_NAMES[toolId] || toolId,
+    title: PDF_TOOL_NAMES[toolId] || (typeof GENERIC_TOOL_NAMES !== 'undefined' && GENERIC_TOOL_NAMES[toolId]) || toolId,
     tool: toolId,
     status: String(status),
     risk: (d.risk_score === undefined || d.risk_score === null) ? '—' : String(d.risk_score),
@@ -986,6 +1130,7 @@ applyLang();
 loadToolKey();
 loadMyLinks();
 </script>
+<!--MERGE_SECTION-->
 <h2 data-i18n="trustTitle">الثقة والخصوصية</h2>
 <p data-i18n="trustText">يُفحص كودك في الذاكرة فقط ولا يُحفَظ أبداً؛ ما يُسجَّل هو البصمات (hashes) والنتائج فقط، وتُحفَظ مفاتيح الـ API مجزّأة (hashed)، ولا تُحفَظ محتويات الملفات.</p>
 <p data-i18n="founderStory">[قصة المؤسس — مساحة محجوزة: يكتبها المؤسس]</p>
@@ -1004,7 +1149,12 @@ class ScanIn(BaseModel):
 def home():
     # عنوان محفظة الاستلام يُحقن وقت العرض (فارغاً إن لم تُضبط) —
     # قسم الشراء في الصفحة يخفي النموذج ويُظهر ملاحظة «يفتح قريباً» عندها.
-    return LANDING.replace("__WALLET__", billing.receiving_wallet())
+    # صناديق الأدوات الإضافية وقسم الدمج مولّدان من الكتالوج الحي نفسه.
+    page = LANDING.replace("__WALLET__", billing.receiving_wallet())
+    page = page.replace("<!--EXTRA_TOOLS-->",
+                        _landing_extra_tools_html())
+    page = page.replace("<!--MERGE_SECTION-->", _landing_merge_html())
+    return page
 
 @app.get("/health")
 def health(request: Request):
@@ -2482,6 +2632,370 @@ def api_v1_list_pipelines():
     """خطوط الأنابيب الخمسة بلا مفتاح."""
     return {"pipelines": pipelines.PIPELINE_CATALOG,
             "currency": "USDC on Base"}
+
+
+# ---- دمج الأدوات الخاص بكل عميل (gate/merges.py) ----
+# كل مجموعة ملك لمفتاح واحد فقط: الإنشاء والقائمة والتشغيل وفك الربط
+# كلها تتطلب مفتاحاً مباشراً (X-API-Key) وتُنطاق بمعرّف المفتاح — مفتاح
+# لا يرى مجموعات مفتاح آخر أبداً. طلب وكيل (RapidAPI/Zyla) بلا مفتاح
+# مباشر يرجع 401، تماماً مثل GET /tools/usage. التشغيل يُخصم مرة
+# واحدة بمجموع أسعار أعضاء المجموعة، ثم ينفذ الأدوات بالترتيب.
+# الدمج REST فقط — ليس أداة MCP (حالة خاصة بكل عميل، لا أداة كتالوج).
+
+@app.post("/api/v1/merges")
+def api_v1_create_merge(payload: dict = Body(default={}),
+                        x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """أنشئ مجموعة دمج لمفتاحك: {name, tool_ids} — tool_ids قائمة من
+    معرّفات الأدوات الـ 41. مدخلات غير صالحة 400؛ بلا مفتاح 401."""
+    key_row = _require_key(x_api_key)
+    try:
+        merge = merges.create_merge(key_row["id"], payload.get("name"),
+                                    payload.get("tool_ids"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return merge
+
+
+@app.get("/api/v1/merges")
+def api_v1_list_merges(
+        x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """مجموعات مفتاحك أنت فقط — الأحدث أولاً."""
+    key_row = _require_key(x_api_key)
+    return {"merges": merges.list_merges(key_row["id"])}
+
+
+@app.get("/api/v1/merges/{merge_id}")
+def api_v1_get_merge(
+        merge_id: int,
+        x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """مجموعة واحدة لمفتاحك — 404 إن لم توجد أو كانت لمفتاح آخر."""
+    key_row = _require_key(x_api_key)
+    merge = merges.get_merge(key_row["id"], merge_id)
+    if merge is None:
+        raise HTTPException(status_code=404, detail="merge not found")
+    return merge
+
+
+@app.delete("/api/v1/merges/{merge_id}")
+def api_v1_delete_merge(
+        merge_id: int,
+        x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """فك ربط مجموعة يدوياً (حذفها) — 404 إن لم توجد أو كانت لمفتاح
+    آخر. الحذف يخص مفتاحك فقط ولا يمس مجموعات أي عميل آخر."""
+    key_row = _require_key(x_api_key)
+    if not merges.delete_merge(key_row["id"], merge_id):
+        raise HTTPException(status_code=404, detail="merge not found")
+    return {"deleted": True, "id": merge_id}
+
+
+@app.post("/api/v1/merges/{merge_id}/run")
+def api_v1_run_merge(merge_id: int, request: Request,
+                     payload: dict = Body(default={}),
+                     x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """شغّل مجموعة لمفتاحك باستدعاء واحد: {inputs: {tool_id: {...}},
+    fail_fast: true}. المدخلات لكل أداة على حدة ({} عند غيابها).
+    يُخصم مجموع أسعار الأعضاء مرة واحدة قبل التنفيذ (402 عند عدم
+    الكفاية). خطوة ترفع خطأ تصبح خطوة FAIL وتحترم fail_fast مثل
+    خطوط الأنابيب. المجموعة غير الموجودة أو المملوكة لمفتاح آخر 404."""
+    key_row = _require_key(x_api_key)
+    merge = merges.get_merge(key_row["id"], merge_id)
+    if merge is None:
+        raise HTTPException(status_code=404, detail="merge not found")
+    fail_fast = payload.get("fail_fast", True)
+    if not isinstance(fail_fast, bool):
+        raise HTTPException(status_code=400,
+                            detail="fail_fast must be a boolean")
+    if not isinstance(payload.get("inputs", {}), dict):
+        raise HTTPException(
+            status_code=400,
+            detail="inputs must be an object keyed by tool id")
+    info = _charge_tool(key_row, "merge",
+                        merges.merge_price(merge["tool_ids"]))
+    try:
+        result = merges.run_merge(merge, key_row["key_hash"], payload,
+                                  fail_fast)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    result["billing"] = info
+    return result
+
+
+# ---- صناديق تجربة الصفحة الرئيسية للأدوات الـ 30 + خطوط الأنابيب ----
+# الصفحة الرئيسية كانت تعرض صناديق الأدوات التسع المكتوبة يدوياً فقط،
+# بينما عنوانها يقول 41 أداة. هذه المولّدات تبني صناديق تجربة حقيقية
+# للأدوات الثلاثين الجديدة + خطوط الأنابيب الخمسة + الفحص والإصلاح، من
+# الكتالوج الحي نفسه (store.UNIFIED_CATALOG + TOOL_SPECS) — فلا تنحرف
+# الصناديق أبداً عن الأدوات الحقيقية وأسعارها. تُبنى مرة واحدة وتُحفظ
+# (الكتالوج لا يتغير أثناء التشغيل).
+
+_ORIGINAL_NINE_IDS = {"prompt-gate", "memory", "escrow", "media-check",
+                      "locks", "proof", "spend", "shadow", "brand"}
+
+_TEXTAREA_PARAMS = ("text", "log_text", "content", "description",
+                    "action_details", "code", "prompt", "query",
+                    "target_description")
+
+
+def _esc(s) -> str:
+    return _html.escape(str(s), quote=True)
+
+
+def _generic_param_field(param: dict) -> str:
+    """حقل إدخال واحد لمعامل أداة، من نوعه في TOOL_SPECS."""
+    name = param["name"]
+    ptype = param["type"]
+    desc = param["description"]
+    req = bool(param.get("required"))
+    base = ptype.split("[", 1)[0]
+    req_mark = " *" if req else ""
+    req_attr = ' data-required="1"' if req else ""
+    label = (f"<label>{_esc(name)}{req_mark} — {_esc(desc)}</label>")
+    if base == "boolean":
+        return (f'<label><input type="checkbox" data-param="{_esc(name)}" '
+                f'data-type="boolean"{req_attr}> {_esc(name)}{req_mark} — '
+                f'{_esc(desc)}</label>')
+    if base == "integer":
+        return (label + f'<input type="number" data-param="{_esc(name)}" '
+                f'data-type="integer"{req_attr}>')
+    if base == "list":
+        ph = ('[{"k": "v"}]' if "object" in ptype else "a, b, c")
+        return (label + f'<input type="text" data-param="{_esc(name)}" '
+                f'data-type="{_esc(ptype)}"{req_attr} '
+                f'placeholder="{_esc(ph)}">')
+    if base == "object":
+        return (label + f'<textarea data-param="{_esc(name)}" '
+                f'data-type="object"{req_attr} '
+                f'placeholder=\'{{"key": "value"}}\'></textarea>')
+    if name in _TEXTAREA_PARAMS:
+        return (label + f'<textarea data-param="{_esc(name)}" '
+                f'data-type="string"{req_attr}></textarea>')
+    return (label + f'<input type="text" data-param="{_esc(name)}" '
+            f'data-type="string"{req_attr}>')
+
+
+def _generic_tool_box(entry: dict, params: list) -> str:
+    """صندوق تجربة كامل لأداة واحدة (أو خط أنابيب) من الكتالوج."""
+    tool_id = entry["id"]
+    endpoint = entry["endpoint"][5:]  # "POST /api/v1/..." -> "/api/v1/..."
+    title = (f'{_esc(entry["name_ar"])} — {_esc(entry["name_en"])} — '
+             f'{entry["price_cents"]}¢')
+    fields = "".join(_generic_param_field(p) for p in params)
+    return (
+        f'<div class="tool-box" id="tool-{_esc(tool_id)}">\n'
+        f"<h3>{title}</h3>\n"
+        f'<p>{_esc(entry["description"])}</p>\n'
+        f"{fields}\n"
+        f'<button onclick="tryGenericBox(\'{_esc(tool_id)}\', '
+        f'\'{_esc(endpoint)}\', \'tool-{_esc(tool_id)}\', '
+        f'\'genOut-{_esc(tool_id)}\')" data-i18n="toolsTry">جرّب الأداة</button>\n'
+        f'<pre id="genOut-{_esc(tool_id)}" data-i18n="toolsResultHere">'
+        f"النتيجة ستظهر هنا…</pre>\n"
+        f'<button id="genOut-{_esc(tool_id)}PdfBtn" class="copy" '
+        f'style="display:none;margin-top:8px" '
+        f'onclick="saveToolPdf(\'{_esc(tool_id)}\')" '
+        f'data-i18n="savePdf">حفظ كـ PDF</button>\n'
+        "</div>\n")
+
+
+def _scan_box() -> str:
+    return (
+        '<div class="tool-box" id="tool-scan">\n'
+        "<h3>فحص أمان الكود — Code Security Scan — 5¢</h3>\n"
+        "<p>افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت بعد فحوصاتك المجانية "
+        "العشرين) — نفس الفحص في صندوق التجربة أعلاه، لكن بمفتاحك وبلا "
+        "حد الخمس فحوصات.</p>\n"
+        "<label>مسار الملف</label>\n"
+        '<input id="scanBoxPath" placeholder="app.py" '
+        'style="direction:ltr;text-align:left">\n'
+        "<label>الكود</label>\n"
+        '<textarea id="scanBoxCode" placeholder="API_KEY = ..."></textarea>\n'
+        '<button onclick="tryScanBox()" data-i18n="toolsTry">جرّب الأداة</button>\n'
+        '<pre id="scanBoxOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>\n'
+        '<button id="scanBoxOutPdfBtn" class="copy" '
+        'style="display:none;margin-top:8px" onclick="saveToolPdf(\'scan\')" '
+        'data-i18n="savePdf">حفظ كـ PDF</button>\n'
+        "</div>\n")
+
+
+def _fix_box() -> str:
+    return (
+        '<div class="tool-box" id="tool-fix">\n'
+        "<h3>دورة الإصلاح الآمن — Auto-Fix Assurance Cycle — 25¢</h3>\n"
+        "<p>أصلح ملفاً معزولاً بدورة أمان مكتملة (إصلاح + إعادة فحص + تحقق "
+        "مزدوج + سجل إثبات) — 25 سنت لكل ملف يكمل الدورة فقط. بدون تأكيد، "
+        "يعرض السعر فقط بلا خصم.</p>\n"
+        "<label>مسار الملف</label>\n"
+        '<input id="fixBoxPath" placeholder="app.py" '
+        'style="direction:ltr;text-align:left">\n'
+        "<label>الكود</label>\n"
+        '<textarea id="fixBoxCode"></textarea>\n'
+        '<label><input type="checkbox" id="fixBoxConfirm"> تأكيد التشغيل '
+        "والخصم (confirm)</label>\n"
+        '<button onclick="tryFixBox()" data-i18n="toolsTry">جرّب الأداة</button>\n'
+        '<pre id="fixBoxOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>\n'
+        '<button id="fixBoxOutPdfBtn" class="copy" '
+        'style="display:none;margin-top:8px" onclick="saveToolPdf(\'fix\')" '
+        'data-i18n="savePdf">حفظ كـ PDF</button>\n'
+        "</div>\n")
+
+
+_EXTRA_TOOLS_HTML = None
+
+
+def _landing_extra_tools_html() -> str:
+    """صناديق الأدوات الـ 30 + خطوط الأنابيب الـ 5 + الفحص والإصلاح."""
+    global _EXTRA_TOOLS_HTML
+    if _EXTRA_TOOLS_HTML is not None:
+        return _EXTRA_TOOLS_HTML
+    parts = [
+        '<h2 data-i18n="extraToolsTitle">باقي أدوات الوكلاء — 30 أداة '
+        "جديدة + 5 حزم عمل</h2>",
+        '<p data-i18n="extraToolsIntro">كل أداة أدناه صندوق تجربة حقيقي '
+        "بمفتاحك — املأ الحقول واضغط «جرّب الأداة». الفحص والإصلاح لهما "
+        "صندوقاهما الخاصان أدناه أيضاً.</p>"]
+    names: dict[str, str] = {}
+    for entry in store.UNIFIED_CATALOG:
+        tool_id = entry["id"]
+        if tool_id in _ORIGINAL_NINE_IDS or tool_id in ("scan", "fix"):
+            continue
+        spec = _V1_TOOL_SPECS[tool_id]
+        parts.append(_generic_tool_box(entry, spec["params"]))
+        names[tool_id] = entry["name_en"]
+    for entry in pipelines.PIPELINE_CATALOG:
+        spec = _V1_PIPELINE_SPECS[entry["id"]]
+        parts.append(_generic_tool_box(entry, spec["params"]))
+        names[entry["id"]] = entry["name_en"]
+    parts.append(_scan_box())
+    parts.append(_fix_box())
+    names["scan"] = "Code Security Scan"
+    names["fix"] = "Auto-Fix Assurance Cycle"
+    names["merge"] = "Merged Tools"
+    names_json = json.dumps(names, ensure_ascii=False).replace(
+        "<", "\\u003c")
+    parts.append("<script>var GENERIC_TOOL_NAMES = "
+                 + names_json + ";</script>")
+    _EXTRA_TOOLS_HTML = "\n".join(parts)
+    return _EXTRA_TOOLS_HTML
+
+
+_MERGE_HTML = None
+
+
+def _landing_merge_html() -> str:
+    """قسم دمج الأدوات في أسفل الصفحة الرئيسية: زر بسهم منسدل يفتح
+    قائمة منسدلة (checkboxes) بكل الأدوات الـ 41 — يختار العميل أدواته
+    ويسمّي المجموعة ويدمجها. الدمج خاص بمفتاحه فقط (جدول merges
+    منطاق بـ key_id) ويفك الربط يدوياً بزر Unlink لكل مجموعة."""
+    global _MERGE_HTML
+    if _MERGE_HTML is not None:
+        return _MERGE_HTML
+    checklist = "".join(
+        f'<label><input type="checkbox" data-merge-tool="{_esc(t["id"])}"> '
+        f'{_esc(t["name_ar"])} — {_esc(t["name_en"])} — '
+        f'{t["price_cents"]}¢</label>'
+        for t in store.UNIFIED_CATALOG)
+    _MERGE_HTML = f'''<h2 id="mergeSection" data-i18n="mergeTitle">دمج الأدوات — مجموعتك الخاصة</h2>
+<p data-i18n="mergeIntro">اختر أدوات وادمجها في مجموعة واحدة تشتغل باستدعاء واحد — الدمج خاص بمفتاحك أنت فقط، ولا يؤثر على أي عميل آخر، وتستطيع فك الربط يدوياً في أي وقت.</p>
+<button id="mergeToggleBtn" onclick="toggleMergePanel()"><span data-i18n="mergeToggle">دمج الأدوات</span> <span id="mergeChevron">▾</span></button>
+<div id="mergePanel" style="display:none">
+<div class="tool-box">
+<label for="mergeName" data-i18n="mergeNameLabel">اسم المجموعة</label>
+<input id="mergeName" data-i18n-ph="mergeNamePh" placeholder="مثال: فحص أمني كامل">
+<p data-i18n="mergePickTools">اختر الأدوات المراد دمجها:</p>
+<div id="mergeChecklist">{checklist}</div>
+<button onclick="createMerge()" data-i18n="mergeCreate">ادمج المجموعة</button>
+<p id="mergeMsg"></p>
+<h3 data-i18n="mergeMyMerges">مجموعاتي</h3>
+<div id="mergeList"></div>
+<label for="mergeInputs" data-i18n="mergeInputsLabel">مدخلات كل أداة (JSON — اختياري)</label>
+<textarea id="mergeInputs" data-i18n-ph="mergeInputsPh" placeholder='{{"delegation-chain": {{"chain": ["a", "b"], "action": "read"}}}}'></textarea>
+<label><input type="checkbox" id="mergeFailFast" checked> <span data-i18n="mergeFailFast">أوقف عند أول خطأ (fail_fast)</span></label>
+<pre id="mergeOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
+<button id="mergeOutPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('merge')" data-i18n="savePdf">حفظ كـ PDF</button>
+</div>
+</div>
+<script>
+function toggleMergePanel(){{
+  const p = document.getElementById('mergePanel');
+  const open = p.style.display === 'none';
+  p.style.display = open ? 'block' : 'none';
+  document.getElementById('mergeChevron').textContent = open ? '▴' : '▾';
+  if (open) loadMerges();
+}}
+async function loadMerges(){{
+  const list = document.getElementById('mergeList');
+  const msg = document.getElementById('mergeMsg');
+  const key = toolKey();
+  if (!key) {{ list.innerHTML = ''; if (msg) msg.textContent = ''; return; }}
+  try {{
+    const r = await fetch('/api/v1/merges', {{headers: {{'X-API-Key': key}}}});
+    if (!r.ok) {{ if (msg) msg.textContent = I18N[lang].mergeLoadError; return; }}
+    const d = await r.json();
+    renderMerges(d.merges || []);
+  }} catch (e) {{ if (msg) msg.textContent = I18N[lang].mergeLoadError; }}
+}}
+function renderMerges(items){{
+  const list = document.getElementById('mergeList');
+  if (!items.length) {{ list.innerHTML = '<p>' + escHtml(I18N[lang].mergeNoMerges) + '</p>'; return; }}
+  list.innerHTML = items.map(function(m){{
+    return '<div class="merge-row"><b>' + escHtml(m.name) + '</b> — ' + m.tool_ids.length + ' ' + escHtml(I18N[lang].mergeToolsWord) + ' — ' + m.price_cents + '¢'
+      + ' <button onclick="runMerge(' + m.id + ')">' + escHtml(I18N[lang].mergeRun) + '</button>'
+      + ' <button class="copy" onclick="unlinkMerge(' + m.id + ')">' + escHtml(I18N[lang].mergeUnlink) + '</button></div>';
+  }}).join('');
+}}
+async function createMerge(){{
+  const msg = document.getElementById('mergeMsg');
+  const key = toolKey();
+  if (!key) {{ msg.textContent = I18N[lang].toolsNeedKey; return; }}
+  const name = val('mergeName');
+  const ids = Array.from(document.querySelectorAll('#mergeChecklist input[data-merge-tool]:checked')).map(function(el){{ return el.getAttribute('data-merge-tool'); }});
+  if (!name) {{ msg.textContent = I18N[lang].toolsEmpty; return; }}
+  if (!ids.length) {{ msg.textContent = I18N[lang].mergeNeedTools; return; }}
+  msg.textContent = I18N[lang].toolsWorking;
+  try {{
+    const r = await fetch('/api/v1/merges', {{method:'POST', headers:{{'Content-Type':'application/json','X-API-Key':key}}, body: JSON.stringify({{name: name, tool_ids: ids}})}});
+    let d = {{}};
+    try {{ d = await r.json(); }} catch (e) {{}}
+    if (!r.ok) {{ msg.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2); return; }}
+    msg.textContent = I18N[lang].mergeCreated;
+    document.getElementById('mergeName').value = '';
+    document.querySelectorAll('#mergeChecklist input[data-merge-tool]:checked').forEach(function(el){{ el.checked = false; }});
+    loadMerges();
+  }} catch (e) {{ msg.textContent = I18N[lang].tryError; }}
+}}
+async function runMerge(id){{
+  const out = document.getElementById('mergeOut');
+  const key = toolKey();
+  if (!key) {{ out.textContent = I18N[lang].toolsNeedKey; return; }}
+  let inputs = {{}};
+  const raw = val('mergeInputs');
+  if (raw) {{ try {{ inputs = JSON.parse(raw); }} catch (e) {{ out.textContent = I18N[lang].toolsEmpty; return; }} }}
+  const failFast = document.getElementById('mergeFailFast').checked;
+  out.textContent = I18N[lang].toolsWorking;
+  try {{
+    const r = await fetch('/api/v1/merges/' + id + '/run', {{method:'POST', headers:{{'Content-Type':'application/json','X-API-Key':key}}, body: JSON.stringify({{inputs: inputs, fail_fast: failFast}})}});
+    let d = {{}};
+    try {{ d = await r.json(); }} catch (e) {{}}
+    if (r.status === 401) {{ out.textContent = I18N[lang].toolsNoKey; return; }}
+    if (r.status === 402 && d.detail && d.detail.message) {{ out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2); return; }}
+    if (!r.ok) {{ out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2); return; }}
+    out.textContent = JSON.stringify(d, null, 2);
+    noteResult('merge', 'mergeOut', d);
+  }} catch (e) {{ out.textContent = I18N[lang].tryError; }}
+}}
+async function unlinkMerge(id){{
+  const key = toolKey();
+  if (!key) return;
+  try {{
+    const r = await fetch('/api/v1/merges/' + id, {{method:'DELETE', headers:{{'X-API-Key':key}}}});
+    if (r.ok) {{ document.getElementById('mergeMsg').textContent = I18N[lang].mergeDeleted; loadMerges(); }}
+  }} catch (e) {{}}
+}}
+// هذا القسم بعد السكربت الرئيسي، فيُترجم ويُحمَّل عند ظهوره.
+applyLang();
+loadMerges();
+</script>'''
+    return _MERGE_HTML
 
 
 # ---- Billing: الدفع لكل استدعاء (5 سنت/فحص، USDC على Base) ----

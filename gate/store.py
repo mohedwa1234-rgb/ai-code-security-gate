@@ -1401,6 +1401,11 @@ html[dir="ltr"] .modal-box .close{left:auto;right:10px}
 <p id="noResults" data-i18n="noResults">لا توجد أداة تطابق بحثك — جرّب كلمة أخرى.</p>
 __MODALS____PIPELINE_MODALS__
 <div class="keystrip">
+<h2>دمج الأدوات — Merge tools</h2>
+<p>ادمج أي أدوات مع بعض في مجموعة خاصة بمفتاحك أنت فقط، وتشغّلها باستدعاء واحد — من قسم الدمج في أسفل الصفحة الرئيسية. <a href="/#mergeSection">افتح قسم الدمج ←</a></p>
+<p>Merge any tools into a private group for your key only, and run it with one call — from the merge section at the bottom of the home page. <a href="/#mergeSection">Open the merge section →</a></p>
+</div>
+<div class="keystrip">
 <h2 data-i18n="buyTitle">كيف تحصل على مفتاح؟</h2>
 <ol>
 <li data-i18n="buyStep1">أرسل USDC على شبكة Base إلى عنوان الدفع (الحد الأدنى 1 دولار).</li>
@@ -1530,7 +1535,10 @@ def _store_data() -> dict:
 # Only the original 9 tools have a try-it box on the landing page
 # (/#tool-<id>); scan, fix and the pipelines have none, so their cards
 # and modals omit the try link rather than pointing at a missing box.
-_LANDING_BOX_IDS = {t["id"] for t in tools.CATALOG}
+# كل بطاقة في المتجر تربط بصندوق تجربتها في الصفحة الرئيسية — والآن
+# بعد أن صارت لكل أدوات الـ 41 صناديق في الصفحة الرئيسية، تربط كلها
+# (سابقاً كانت التسع الأصلية فقط هي التي لها صناديق).
+_LANDING_BOX_IDS = {t["id"] for t in UNIFIED_CATALOG}
 
 
 def render_store_page() -> str:
@@ -1539,9 +1547,9 @@ def render_store_page() -> str:
                     for t in UNIFIED_CATALOG)
     modals = "".join(_modal(t, try_link=(t["id"] in _LANDING_BOX_IDS))
                      for t in UNIFIED_CATALOG)
-    pipeline_cards = "".join(_card(t, try_link=False)
+    pipeline_cards = "".join(_card(t, try_link=True)
                              for t in PIPELINE_CATALOG)
-    pipeline_modals = "".join(_modal(t, try_link=False)
+    pipeline_modals = "".join(_modal(t, try_link=True)
                               for t in PIPELINE_CATALOG)
     return (_PAGE_TEMPLATE
             .replace("__CARDS__", cards)

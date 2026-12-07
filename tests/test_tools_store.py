@@ -155,15 +155,17 @@ def test_store_has_card_per_tool(client):
     text = _html(client)
     for tool_id in ALL_STORE_IDS:
         assert f'data-tool="{tool_id}"' in text, tool_id
-    # Only the original 9 tools have a try-it box on the landing page.
-    for tool_id in TOOL_IDS:
+    # Every tool now has a try-it box on the landing page (the 9 original
+    # hand-written boxes plus the generated boxes for the 30 new tools,
+    # the 5 pipelines, scan and fix), so every card links to one.
+    for tool_id in ALL_STORE_IDS:
         assert f'href="/#tool-{tool_id}"' in text, tool_id
-    for tool_id in NEW_TOOL_IDS + PIPELINE_IDS + ["scan", "fix"]:
-        assert f'href="/#tool-{tool_id}"' not in text, tool_id
     assert text.count('class="card"') == 46
     # The pipelines get their own section.
     assert "خطوط الأنابيب" in text
     assert "Pipelines" in text
+    # The store points at the merge section on the landing page.
+    assert "/#mergeSection" in text
 
 
 def test_store_has_modal_per_tool_with_three_steps(client):
@@ -366,8 +368,9 @@ def test_store_save_as_pdf_button_and_jspdf_loader(client):
 
 def test_landing_save_as_pdf_buttons(client):
     """The landing page loads jsPDF and has a hidden-until-result Save as
-    PDF button under the scan try-it result and under each of the 9 tool
-    try-it result boxes."""
+    PDF button under the scan try-it result, under each of the 9 tool
+    try-it result boxes, under each generated box (30 tools + 5 pipelines
+    + scan + fix), and under the merge run result."""
     r = client.get("/")
     assert r.status_code == 200
     text = r.text
@@ -382,8 +385,15 @@ def test_landing_save_as_pdf_buttons(client):
             ("brandOut", "brand")):
         assert f'id="{out_id}"' in text, out_id
         assert f"saveToolPdf('{tool_id}')" in text, tool_id
-    # Hidden until a result renders.
-    assert text.count('style="display:none;margin-top:8px"') == 10
+    for tool_id in NEW_TOOL_IDS + PIPELINE_IDS:
+        assert f'id="genOut-{tool_id}"' in text, tool_id
+        assert f"saveToolPdf('{tool_id}')" in text, tool_id
+    assert 'id="scanBoxOut"' in text
+    assert 'id="fixBoxOut"' in text
+    assert 'id="mergeOut"' in text
+    # Hidden until a result renders: 10 original + 35 generated + scan
+    # box + fix box + merge run = 48.
+    assert text.count('style="display:none;margin-top:8px"') == 48
     assert "function downloadPdf(" in text
     assert "function printResult(" in text
     assert "window.print()" in text
