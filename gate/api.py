@@ -1135,7 +1135,7 @@ loadMerges();
 <h2 data-i18n="trustTitle">الثقة والخصوصية</h2>
 <p data-i18n="trustText">يُفحص كودك في الذاكرة فقط ولا يُحفَظ أبداً؛ ما يُسجَّل هو البصمات (hashes) والنتائج فقط، وتُحفَظ مفاتيح الـ API مجزّأة (hashed)، ولا تُحفَظ محتويات الملفات.</p>
 <p data-i18n="founderStory">[قصة المؤسس — مساحة محجوزة: يكتبها المؤسس]</p>
-<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a> · <a href="https://glama.ai/mcp/connectors/io.github.mohedwa1234-rgb/ai-code-security-gate">Listed on Glama</a></p>
+<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a> · <a href="https://glama.ai/mcp/connectors/io.github.mohedwa1234-rgb/ai-code-security-gate">Listed on Glama</a> · <a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="vertical-align:middle"></a></p>
 </body></html>"""
 
 class FileIn(BaseModel):

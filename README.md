@@ -2,7 +2,7 @@
 
 <img src="gate/static/icon.svg" alt="AI Code Security Gate icon" width="64">
 
-[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/mohedwa1234-rgb/ai-code-security-gate)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/mohedwa1234-rgb/ai-code-security-gate) [![mcptry score](https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg)](https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate)
 
 طبقة تفتيش إلزامية تعترض الكود قبل أن يصل إلى المستودع أو الإنتاج، وتقرر: **هل يمر هذا الكود أم يُحظر؟**
 
