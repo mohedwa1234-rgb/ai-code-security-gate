@@ -124,6 +124,25 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 
 والخدمة الحية تقدّم نفس الأداة للوكلاء البعيدين على `/mcp` (نفس الخدمة، نفس الفوترة — لا خدمة ثانية).
 
+### HubSpot MCP — خادم OAuth 2.1 (`gate/oauth.py`)
+
+دليل HubSpot للـ MCP يتصل بالخوادم الخارجية عبر OAuth 2.1 + PKCE (S256) — لا Dynamic Client Registration. البوابة تقدّم خادم تفويض كامل أمام `/mcp`:
+
+- `GET /.well-known/oauth-authorization-server` — بيانات RFC 8414 (يجلبها HubSpot من جذر نطاق `mcpUrl`)
+- `GET /.well-known/oauth-protected-resource/mcp` — بيانات RFC 9728 للـ MCP
+- `GET/POST /oauth/authorize` — صفحة موافقة في المتصفح: المستخدم يلصق مفتاحه (`sk-gate-…`) ويوافق، فيُصدر رمز تفويض لمرة واحدة (10 دقائق)
+- `POST /oauth/token` — تبادل الرمز (مع التحقق من PKCE) برمز وصول (ساعة) + رمز تحديث (30 يوماً، يتداور عند كل استخدام)؛ ويدعم `refresh_token` (HubSpot يشترط رمز تحديث في الرد الأول)
+- `POST /oauth/revoke` — إلغاء رمز (RFC 7009)
+
+رمز الوصول غير شفاف ومخزّن مجزّأ (SHA-256) فقط، ومربوط بمفتاح بوابة واحد — الإنفاق منه يخصم من رصيد ذلك المفتاح تماماً مثل `X-API-Key`. ترتيب المصادقة في أدوات MCP لم يتغير: ترويسة `X-API-Key` ← معامل `api_key` ← `GATE_API_KEY` ← رمز `Authorization: Bearer` (جديد، احتياطي أخير).
+
+الإعداد (متغيرات بيئة، كلها اختيارية — بلا أسرار في المستودع أبداً):
+- `HUBSPOT_MCP_CLIENT_ID` — عندما يُضبط، يُقبل هذا الـ client_id فقط (هو `mcpClientId` من تطبيق HubSpot)؛ بدونه يُقبل أي client_id غير فارغ (للاختبار قبل إنشاء التطبيق)
+- `HUBSPOT_MCP_CLIENT_SECRET` — عندما يُضبط، يطلب `/oauth/token` السر المطابق (جسم الطلب أو Basic auth)؛ بدونه لا يُطلب سر
+- `HUBSPOT_OAUTH_REDIRECT_URIS` — URIs إضافية مقبولة مفصولة بفواصل (مثلاً `http://localhost:6274/oauth/callback/debug` لاختبار MCP Inspector)؛ رد HubSpot الثابت `https://oauth-redirect.hubspot.com/callback/mcp_server` مقبول دائماً
+
+قالب مكوّن HubSpot (`*-hsmeta.json`) + خطوات الإدراج الكاملة في `hubspot/`. ما زال يلزم للإدراج نفسه (خارج هذا المستودع): تطبيق HubSpot جديد (منصة `2027.03-beta`، `isUserLevel: true`)، و3 تثبيتات غير تابعة بنشاط OAuth خلال آخر 30 يوماً، وملء PromptArmor، وفيديو تجريبي، ومراجعة Ecosystem.
+
 ## الدفع لكل استدعاء — 5 سنت للفحص (USDC على شبكة Base)
 
 السعر: **5 سنت ($0.05) للفحص الواحد**، وأول **20 فحصاً مجاناً** لكل مفتاح API.

@@ -162,6 +162,15 @@ def list_keys() -> list[dict]:
         return [dict(r) for r in rows]
 
 
+def get_key_by_id(key_id: int) -> dict | None:
+    """صف مفتاح بمعرّفه الرقمي — يستخدمه خادم OAuth لربط رمز وصول
+    بمفتاح (الرمز نفسه لا يحمل المفتاح الخام أبداً)."""
+    with _connect() as conn:
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
+        return dict(row) if row else None
+
+
 def balance_info(key_row: dict) -> dict:
     return {
         "balance_cents": key_row["balance_cents"],

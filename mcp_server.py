@@ -78,6 +78,25 @@ def _header_api_key() -> str:
         return ""
 
 
+def _bearer_key_row():
+    """حلّل رمز OAuth من ترويسة Authorization: Bearer لطلب HTTP الحالي
+    إلى صف المفتاح المرتبط به (gate/oauth.py)، أو None.
+
+    هذه هي الطريقة التي يصل بها HubSpot إلى الأدوات بعد إكمال تدفق
+    OAuth 2.1 + PKCE: الرمز غير شفاف ومربوط بمفتاح بوابة واحد، ويُنفق
+    من رصيد ذلك المفتاح تماماً مثل X-API-Key. يُستخدم فقط عندما لا
+    توجد ترويسة X-API-Key — ترتيب المصادقة الحالي لا يتغير."""
+    try:
+        auth = get_http_headers(include={"authorization"}).get(
+            "authorization", "") or ""
+    except Exception:
+        return None
+    if not auth[:7].lower() == "bearer ":
+        return None
+    from gate import oauth
+    return oauth.resolve_access_token(auth[7:].strip())
+
+
 def _scan_local(files: list[dict]) -> dict:
     """نفس منطق POST /scan في gate/api.py — بدون HTTP."""
     findings = []
@@ -145,14 +164,17 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
     On FAIL the findings list exactly what is wrong and where.
     """
     key = _header_api_key() or api_key or os.environ.get("GATE_API_KEY", "")
+    bearer_row = None
     if not key:
+        bearer_row = _bearer_key_row()
+    if not key and bearer_row is None:
         return ("🔑 An API key is required to scan — there is no free demo. "
                 "Buy a key on the landing page "
                 "(https://ai-code-security-gate.onrender.com): send USDC on "
                 "Base, submit the transaction hash, and your key appears "
                 "instantly. Then pass it as api_key, send it as an X-API-Key "
                 "header, or set GATE_API_KEY.")
-    row = billing.verify_key(key)
+    row = bearer_row if bearer_row is not None else billing.verify_key(key)
     if row is None:
         return ("❌ Invalid API key. Buy a key on the landing page "
                 "(https://ai-code-security-gate.onrender.com) — send USDC on "
@@ -164,7 +186,11 @@ def scan_code(path: str, content: str, api_key: str | None = None) -> str:
         return ("💳 Payment required (HTTP 402).\n" + json.dumps(
             billing.payment_instructions(e.balance_cents, e.free_scans_left),
             ensure_ascii=False, indent=2))
-    result = _scan([{"path": path, "content": content}], api_key=key)
+    # A Bearer-resolved call has no raw key to forward to a remote API,
+    # so it always scans locally (the deployed service does this anyway).
+    result = (_scan_local([{"path": path, "content": content}])
+              if bearer_row is not None
+              else _scan([{"path": path, "content": content}], api_key=key))
     emoji = {"PASS": "✅", "WARN": "⚠️", "FAIL": "🚫"}.get(result["verdict"], "")
     counts = result["counts"]
     headline = (
@@ -199,14 +225,19 @@ _KEY_INVALID = (
 def _mcp_require_key(api_key: str | None):
     """تحقق من مفتاح MCP — يرجع (row, None) أو (None, رسالة خطأ).
     الترتيب: (1) ترويسة X-API-Key لطلب HTTP الحالي، (2) معامل api_key،
-    (3) متغير البيئة GATE_API_KEY."""
+    (3) متغير البيئة GATE_API_KEY، (4) رمز OAuth من ترويسة
+    Authorization: Bearer (تدفق HubSpot — يُحلّ إلى صف المفتاح
+    المرتبط بالرمز). الترتيب (1)-(3) لم يتغير إطلاقاً."""
     key = _header_api_key() or api_key or os.environ.get("GATE_API_KEY", "")
-    if not key:
-        return None, _KEY_REQUIRED
-    row = billing.verify_key(key)
-    if row is None:
-        return None, _KEY_INVALID
-    return row, None
+    if key:
+        row = billing.verify_key(key)
+        if row is None:
+            return None, _KEY_INVALID
+        return row, None
+    row = _bearer_key_row()
+    if row is not None:
+        return row, None
+    return None, _KEY_REQUIRED
 
 
 def _mcp_charge_tool(row: dict, tool_name: str, cents: int):

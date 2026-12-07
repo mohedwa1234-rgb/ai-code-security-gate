@@ -66,8 +66,8 @@ from pydantic import BaseModel
 
 logger = logging.getLogger("gate.api")
 from . import (assurance, attest, billing, dashboard, detectors, fixer,
-               github_bot, mcp_firewall, mcp_shield, provenance, referrals,
-               report, store, telemetry, tools)
+               github_bot, mcp_firewall, mcp_shield, oauth, provenance,
+               referrals, report, store, telemetry, tools)
 from .policy import load_policy, decide
 
 MAX_BATCH_FILES = 100
@@ -88,6 +88,10 @@ app = FastAPI(title="AI Code Security Gate", version="0.1.0",
               # (gate/telemetry.py); nothing here uses FastAPI's.
               telemetry={"tracing": False, "metrics": False, "logs": False})
 app.include_router(dashboard.router)
+# OAuth 2.1 authorization server for HubSpot MCP (gate/oauth.py):
+# discovery + /oauth/authorize + /oauth/token + /oauth/revoke. Must be
+# registered before the /mcp mount below so these paths win.
+app.include_router(oauth.router)
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 
