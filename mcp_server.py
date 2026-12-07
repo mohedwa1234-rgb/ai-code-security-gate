@@ -236,7 +236,15 @@ def _tool_json(payload: dict, info: dict | None = None) -> str:
 @mcp.tool(title="Prompt Security & PII Gate", annotations=_ann(False))
 def prompt_gate(text: str, api_key: str | None = None) -> str:
     """Redact PII/secrets from a prompt and block prompt-injection phrases.
-    Costs 1¢ per check. Returns sanitized_text, blocked, matched_phrase."""
+    Costs 1¢ per check. Returns sanitized_text, blocked, matched_phrase.
+
+    Args:
+        text: The prompt text to check for PII, secrets, and
+            prompt-injection phrases.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -249,7 +257,16 @@ def prompt_gate(text: str, api_key: str | None = None) -> str:
 @mcp.tool(title="Store Agent Memory", annotations=_ann(False))
 def memory_store(project_id: str, memory_content: str,
                  api_key: str | None = None) -> str:
-    """Store a memory for a project (isolated per API key). Costs 2¢."""
+    """Store a memory for a project (isolated per API key). Costs 2¢.
+
+    Args:
+        project_id: The project this memory belongs to (memories are
+            isolated per project and per API key).
+        memory_content: The memory text to store for the project.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -265,7 +282,16 @@ def memory_store(project_id: str, memory_content: str,
 def memory_retrieve(project_id: str, query: str | None = None,
                     api_key: str | None = None) -> str:
     """Retrieve a project's memories for this key (newest first, max 20;
-    optional keyword filter). Costs 2¢."""
+    optional keyword filter). Costs 2¢.
+
+    Args:
+        project_id: The project whose memories to retrieve.
+        query: Optional keyword to filter memories (omit to return the
+            newest memories).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -281,7 +307,16 @@ def memory_retrieve(project_id: str, query: str | None = None,
 def escrow_create(agent_id: str, amount_cents: int,
                   api_key: str | None = None) -> str:
     """Create a simulated escrow (Pending) for an agent. Free — no per-call
-    fee; the 1% commission on release IS the price. Amounts in cents."""
+    fee; the 1% commission on release IS the price. Amounts in cents.
+
+    Args:
+        agent_id: The agent this escrow is for (its identifier, e.g. a
+            name or ID).
+        amount_cents: The escrow amount in US cents (integer).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -297,7 +332,14 @@ def escrow_create(agent_id: str, amount_cents: int,
 def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
     """Release a Pending escrow: records a 1% commission on the released
     amount (the price) and adds a positive reputation point to the agent.
-    Simulated — no real funds move."""
+    Simulated — no real funds move.
+
+    Args:
+        escrow_id: The numeric ID of the Pending escrow to release.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -313,7 +355,15 @@ def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
 @mcp.tool(title="Check Media Provenance", annotations=_ann(False, open_world=True))
 def media_check(file_url: str, api_key: str | None = None) -> str:
     """Check an image URL for a C2PA/JUMBF signature. Costs 5¢ on a
-    successful fetch. Only C2PA counts as authentic — EXIF alone never does."""
+    successful fetch. Only C2PA counts as authentic — EXIF alone never does.
+
+    Args:
+        file_url: The public URL of the image to check for a C2PA/JUMBF
+            signature.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -330,7 +380,19 @@ def media_check(file_url: str, api_key: str | None = None) -> str:
 def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
                  api_key: str | None = None) -> str:
     """Acquire a DB-backed lock on a file path (TTL 1–3600s, default 300).
-    Costs 1¢ per attempt. Fails if another agent holds a live lock."""
+    Costs 1¢ per attempt. Fails if another agent holds a live lock.
+
+    Args:
+        file_path: The file path to lock (shared across agents using this
+            key).
+        agent_id: The agent acquiring the lock (only this agent can
+            release it).
+        ttl_seconds: How long the lock lives, in seconds, 1–3600
+            (default 300).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -345,7 +407,16 @@ def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
 def release_lock(file_path: str, agent_id: str,
                  api_key: str | None = None) -> str:
     """Release a lock — only the agent holding it can release it.
-    Costs 1¢ per attempt."""
+    Costs 1¢ per attempt.
+
+    Args:
+        file_path: The file path whose lock to release.
+        agent_id: The agent holding the lock (only the holder can
+            release it).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -359,7 +430,15 @@ def release_lock(file_path: str, agent_id: str,
 @mcp.tool(title="Create Behavior Proof", annotations=_ann(False))
 def create_proof(action_details: str, api_key: str | None = None) -> str:
     """Create a hash-chained SHA-256 proof of an agent action (chained to
-    the key's previous proof). Costs 2¢. Returns proof_hash + timestamp."""
+    the key's previous proof). Costs 2¢. Returns proof_hash + timestamp.
+
+    Args:
+        action_details: A description of the agent action to record in
+            the hash chain.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -373,7 +452,16 @@ def create_proof(action_details: str, api_key: str | None = None) -> str:
 def set_budget(agent_id: str, max_limit_cents: int,
                api_key: str | None = None) -> str:
     """Set or update a per-agent spending budget (cents). Free — this is
-    configuration, not a metered call."""
+    configuration, not a metered call.
+
+    Args:
+        agent_id: The agent whose spending budget to set.
+        max_limit_cents: The maximum spend allowed for the agent, in US
+            cents (integer).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -388,7 +476,16 @@ def set_budget(agent_id: str, max_limit_cents: int,
 def spend_check(agent_id: str, amount_cents: int, reason: str = "",
                 api_key: str | None = None) -> str:
     """Authorize-only spend check against the agent's budget (no recording).
-    Costs 1¢ per attempt."""
+    Costs 1¢ per attempt.
+
+    Args:
+        agent_id: The agent whose budget to check.
+        amount_cents: The proposed spend in US cents (integer).
+        reason: Optional note explaining what the spend is for.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -404,7 +501,16 @@ def spend_check(agent_id: str, amount_cents: int, reason: str = "",
 def spend_record(agent_id: str, amount_cents: int, reason: str = "",
                  api_key: str | None = None) -> str:
     """Authorize AND record spending against the agent's budget.
-    Costs 1¢ per attempt."""
+    Costs 1¢ per attempt.
+
+    Args:
+        agent_id: The agent whose budget to check and record against.
+        amount_cents: The spend to record in US cents (integer).
+        reason: Optional note explaining what the spend is for.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -421,7 +527,17 @@ def shadow_scan(log_text: str | None = None, file_url: str | None = None,
                 api_key: str | None = None) -> str:
     """Scan logs for unregistered API keys, LLM endpoint calls and unknown
     external hosts. Costs 10¢. Give log_text or file_url (exactly one).
-    Secret evidence is masked in the findings."""
+    Secret evidence is masked in the findings.
+
+    Args:
+        log_text: Log text to scan (provide exactly one of log_text or
+            file_url).
+        file_url: URL of a log file to fetch and scan (provide exactly
+            one of log_text or file_url).
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -445,7 +561,14 @@ def shadow_scan(log_text: str | None = None, file_url: str | None = None,
 @mcp.tool(title="Set Brand Palette", annotations=_ann(False, idempotent=True))
 def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
     """Register your company's brand palette (hex colors, e.g. #1A2B3C).
-    Free — this is configuration, not a metered call."""
+    Free — this is configuration, not a metered call.
+
+    Args:
+        colors: Your brand colors as hex strings, e.g. ["#1A2B3C"].
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
@@ -460,7 +583,15 @@ def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
 def brand_check(extracted_colors: list[str], api_key: str | None = None) -> str:
     """Score extracted colors against your registered palette (RGB distance
     <= 30 counts as a match). Costs 2¢. Register a palette first with
-    set_brand_palette."""
+    set_brand_palette.
+
+    Args:
+        extracted_colors: Colors extracted from a design or image, as hex
+            strings, to score against your registered palette.
+        api_key: Your paid API key (required — or send it as an X-API-Key header, or set
+        GATE_API_KEY once). Without a key no call runs; out of credit returns
+        payment instructions (USDC on Base) instead of a result.
+    """
     row, err = _mcp_require_key(api_key)
     if err:
         return err
