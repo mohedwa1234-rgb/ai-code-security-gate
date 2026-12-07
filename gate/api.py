@@ -842,7 +842,7 @@ applyLang();
 loadToolKey();
 loadMyLinks();
 </script>
-<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a></p>
+<p><a href="/health">Service status</a> · <a href="/privacy">Privacy Policy</a> · <a href="/tools">Agent Tools</a> · <a href="https://glama.ai/mcp/connectors/io.github.mohedwa1234-rgb/ai-code-security-gate">Listed on Glama</a></p>
 </body></html>"""
 
 class FileIn(BaseModel):
