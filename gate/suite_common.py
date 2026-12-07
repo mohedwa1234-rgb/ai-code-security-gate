@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -332,3 +333,47 @@ def register_tool(spec: dict) -> dict:
                 f"tool spec param missing required keys: {missing_param}")
     TOOL_SPECS.append(spec)
     return spec
+
+
+# ---------------------------------------------------------------------------
+# Premium (closed-source) tools — optional open-core loader
+# ---------------------------------------------------------------------------
+# New premium tools live in a PRIVATE repository (ai-code-security-gate-
+# premium) and are installed only on the hosted service. The public gate
+# tries to import that package at startup: if it is absent (ImportError)
+# the gate runs exactly as today with the 41 public tools — never crash,
+# never change behavior. If it is present, its hook registers its tools
+# through the same register_tool() above, so premium tools get the same
+# billing, the same standardized output and the same /api/v1 + MCP
+# exposure as public ones. No existing public tool is ever moved to the
+# private repo (already MIT, already published — moving it changes
+# nothing and would break listings).
+
+_PREMIUM_STATE: dict = {"loaded": False, "module": None}
+
+
+def load_premium_tools():
+    """Import the optional premium package and register its tools.
+
+    Returns the premium module, or None when it is not installed (the
+    normal open-source state). The result is cached: the hook runs at
+    most once per process, so api.py / store.py / mcp_server.py can all
+    call this safely. A present-but-broken package is reported on
+    stderr and ignored — premium must never take the gate down."""
+    if _PREMIUM_STATE["loaded"]:
+        return _PREMIUM_STATE["module"]
+    _PREMIUM_STATE["loaded"] = True
+    try:
+        import premium
+    except ImportError:
+        _PREMIUM_STATE["module"] = None
+        return None
+    try:
+        premium.register_premium_tools(register_tool)
+    except Exception as exc:  # noqa: BLE001 - premium must never break boot
+        print(f"[premium] premium package present but failed to load: {exc}",
+              file=sys.stderr)
+        _PREMIUM_STATE["module"] = None
+        return None
+    _PREMIUM_STATE["module"] = premium
+    return premium

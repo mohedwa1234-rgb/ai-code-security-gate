@@ -30,16 +30,18 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 import urllib.error
 import urllib.request
+from inspect import Parameter
 
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers
 
 from gate import billing, detectors, mcp_shield, tools
-from gate import suite_b, suite_c, suite_d, suite_e, suite_f
+from gate import suite_b, suite_c, suite_common, suite_d, suite_e, suite_f
 from gate.pipelines import PIPELINE_SPECS, run_pipeline
 from gate.policy import decide, load_policy
 
@@ -1607,6 +1609,91 @@ def pipeline_red_team(target_description: str, attack_type: str, objective: str,
         return f"❌ {e}"
     return _tool_json(result, info)
 
+
+# ---- Premium (closed-source) tools — open core ----
+# The private `premium` package is installed only on the hosted service.
+# When present, its tools register here as real MCP tools with the same
+# billing and the same standardized output as the hand-written tools
+# above; when absent this whole block is a no-op and the 51 public MCP
+# tools are untouched. Premium tools are built dynamically (one function
+# per spec, with a real signature so FastMCP builds a correct
+# inputSchema with every argument described) instead of hand-writing
+# one function per tool — the premium set is not known at this repo's
+# authoring time.
+
+_PREMIUM_TYPE_MAP = {"string": str, "integer": int, "boolean": bool,
+                     "list": list, "object": dict}
+_PREMIUM_MCP_REGISTERED: set = set()
+
+
+def _make_premium_mcp_tool(spec: dict, premium):
+    """Build one MCP tool function from a premium spec.
+
+    The returned function has a real signature (__signature__ +
+    __annotations__) so FastMCP builds a correct inputSchema, and a
+    docstring with an Args: section so every argument carries a
+    description. Its body follows the hand-written tools exactly:
+    require key → charge → run → JSON."""
+    params = []
+    annotations = {}
+    doc_args = []
+    for param in spec["params"]:
+        base = param["type"].split("[", 1)[0]
+        py_type = _PREMIUM_TYPE_MAP.get(base, str)
+        annotations[param["name"]] = py_type
+        default = Parameter.empty if param["required"] else None
+        params.append(Parameter(param["name"], Parameter.POSITIONAL_OR_KEYWORD,
+                                default=default, annotation=py_type))
+        doc_args.append(f"        {param['name']}: {param['description']}")
+    params.append(Parameter("api_key", Parameter.POSITIONAL_OR_KEYWORD,
+                            default=None, annotation=str | None))
+    annotations["api_key"] = str | None
+    doc_args.append(
+        "        api_key: Your paid API key (required — or send it as an "
+        "X-API-Key header, or set GATE_API_KEY once). Without a key no "
+        "call runs; out of credit returns payment instructions (USDC on "
+        "Base) instead of a result.")
+    price = spec["price_cents"]
+    doc = (f"{spec['description']} Costs {price}¢ per call.\n\n"
+           "    Args:\n" + "\n".join(doc_args) + "\n    ")
+
+    def _handler(_premium=premium, **kwargs):
+        api_key = kwargs.pop("api_key", None)
+        row, err = _mcp_require_key(api_key)
+        if err:
+            return err
+        info, err = _mcp_charge_tool(row, spec["id"], price)
+        if err:
+            return err
+        try:
+            result = _premium.run_tool(spec["id"], row["key_hash"],
+                                       dict(kwargs))
+        except ValueError as e:
+            return f"❌ {e}"
+        return _tool_json(result, info)
+
+    _handler.__signature__ = inspect.Signature(params)
+    _handler.__annotations__ = annotations
+    _handler.__name__ = spec["mcp_name"]
+    _handler.__doc__ = doc
+    return _handler
+
+
+def _register_premium_mcp_tools() -> None:
+    """Register premium MCP tools, if the private package is installed.
+    Idempotent — already-registered tool ids are skipped."""
+    premium = suite_common.load_premium_tools()
+    if premium is None:
+        return
+    for spec in premium.TOOL_SPECS:
+        if spec["id"] in _PREMIUM_MCP_REGISTERED:
+            continue
+        _PREMIUM_MCP_REGISTERED.add(spec["id"])
+        mcp.tool(title=spec["title"], annotations=_ann(False))(
+            _make_premium_mcp_tool(spec, premium))
+
+
+_register_premium_mcp_tools()
 
 
 def main() -> None:

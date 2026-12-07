@@ -517,6 +517,32 @@ bash scripts/install-hook.sh
 
 Semgrep و Bandit و Gitleaks و Trivy و Checkov و OSV-Scanner مفتوحة المصدر بتراخيص تسمح بالاستخدام التجاري (معظمها Apache 2.0 أو MIT أو BSD). CodeQL له شروط خاصة — لم نضمّنه في الـ MVP، تحقق من ترخيصه قبل تضمينه في منتج تجاري.
 
+## النموذج المفتوح (Open Core)
+
+الفحص الأساسي + 41 أداة + 5 خطوط أنابيب في هذا المستودع مفتوحة المصدر
+برخصة MIT — وهي ما تسجّله الدلائل (سجل MCP، Glama، …).
+
+الأدوات **البريميوم الجديدة** مغلقة المصدر: تعيش في مستودع خاص
+(`ai-code-security-gate-premium`) وتعمل على الخدمة المستضافة فقط.
+أسماؤها وأوصافها وأسعارها علنية (تظهر في الكتالوج الحي
+`GET /api/v1/tools` وفي `tools/list` على MCP) — تنفيذها الداخلي ليس
+علنياً. لا تُنقل أي أداة عامة موجودة إلى المستودع الخاص: ما نُشر تحت
+MIT يبقى MIT.
+
+كيف تُفعَّل أدوات البريميوم على الاستضافة (خطوة المالك — تحتاج رمز
+GitHub خاص به، ولا يُخزَّن أي رمز في أي مستودع):
+1. أنشئ رمز Fine-grained (صلاحية Contents: قراءة فقط، على مستودع
+   `ai-code-security-gate-premium` فقط).
+2. في Render أضف متغير البيئة `PREMIUM_GIT_TOKEN` بقيمة الرمز.
+3. غيّر Build Command إلى:
+   `pip install -r requirements.txt && if [ -n "$PREMIUM_GIT_TOKEN" ]; then pip install "git+https://${PREMIUM_GIT_TOKEN}@github.com/mohedwa1234-rgb/ai-code-security-gate-premium.git"; fi`
+   (بلا رمز، الجزء الثاني لا يعمل شيئاً والنشر يبقى كما هو).
+4. أعد النشر وتحقّق أن `GET /api/v1/tools` يعرض أدوات البريميوم مع
+   الأدوات الـ 41 العامة.
+
+تفاصيل العقد والاختبار في المستودع الخاص وفي
+`tests/test_premium_loader.py`.
+
 ## الرخصة
 
 MIT — انظر `LICENSE`.

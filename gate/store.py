@@ -15,7 +15,8 @@ send the key), and it genuinely works.
 import html
 import json
 
-from . import pipelines, suite_b, suite_c, suite_d, suite_e, suite_f, tools
+from . import (pipelines, suite_b, suite_c, suite_common, suite_d,
+               suite_e, suite_f, tools)
 
 MCP_URL = "https://ai-code-security-gate.onrender.com/mcp"
 
@@ -45,6 +46,25 @@ UNIFIED_CATALOG = (list(tools.CATALOG)
                    + list(suite_d.CATALOG) + list(suite_e.CATALOG)
                    + list(suite_f.CATALOG)
                    + [SCAN_ENTRY, FIX_ENTRY])
+
+
+def _register_premium_catalog() -> None:
+    """Append premium catalog entries (if the private package is
+    installed) — so premium tools appear in GET /api/v1/tools, the
+    store page and the landing page exactly like public ones, with
+    name/description/price public and implementation private.
+    Idempotent; a no-op when the package is absent."""
+    global UNIFIED_CATALOG
+    premium = suite_common.load_premium_tools()
+    if premium is None:
+        return
+    known = {entry["id"] for entry in UNIFIED_CATALOG}
+    extra = [e for e in premium.CATALOG if e["id"] not in known]
+    if extra:
+        UNIFIED_CATALOG = UNIFIED_CATALOG + extra
+
+
+_register_premium_catalog()
 
 PIPELINE_CATALOG = pipelines.PIPELINE_CATALOG
 

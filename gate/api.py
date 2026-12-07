@@ -2530,6 +2530,26 @@ for _suite_mod in (suite_b, suite_c, suite_d, suite_e, suite_f):
         _V1_TOOL_RUNNERS[_spec["id"]] = _suite_mod.run_tool
         _V1_TOOL_PRICES[_spec["id"]] = _spec["price_cents"]
         _V1_TOOL_SPECS[_spec["id"]] = _spec
+
+
+def _register_premium_v1() -> None:
+    """Merge premium tools (if the private package is installed) into
+    the v1 maps, with the premium module's run_tool as runner — so a
+    premium tool is called, validated and charged exactly like a public
+    one. Idempotent: re-running it (e.g. in tests) never duplicates a
+    tool. When the package is absent this is a no-op."""
+    premium = suite_common.load_premium_tools()
+    if premium is None:
+        return
+    for _spec in premium.TOOL_SPECS:
+        if _spec["id"] in _V1_TOOL_SPECS:
+            continue
+        _V1_TOOL_RUNNERS[_spec["id"]] = premium.run_tool
+        _V1_TOOL_PRICES[_spec["id"]] = _spec["price_cents"]
+        _V1_TOOL_SPECS[_spec["id"]] = _spec
+
+
+_register_premium_v1()
 _V1_PIPELINE_PRICES: dict[str, int] = {
     spec["id"]: spec["price_cents"] for spec in pipelines.PIPELINE_SPECS}
 _V1_PIPELINE_SPECS: dict[str, dict] = {
