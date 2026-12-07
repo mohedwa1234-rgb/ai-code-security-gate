@@ -257,16 +257,37 @@ def test_brand_scoring_and_hex_validation():
 # REST API — catalog, metering, usage
 # ---------------------------------------------------------------------------
 
-def test_tools_catalog_is_public_and_lists_nine(client):
+def test_tools_catalog_lists_unified_41(client):
     r = client.get("/tools")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["tools"]) == 9
+    assert set(body) == {"tools", "pipelines", "currency", "auth",
+                         "pricing_note", "usage_endpoint"}
+    assert len(body["tools"]) == 41
+    assert len(body["pipelines"]) == 5
     ids = {t["id"] for t in body["tools"]}
     assert ids == {"prompt-gate", "memory", "escrow", "media-check", "locks",
-                   "proof", "spend", "shadow", "brand"}
+                   "proof", "spend", "shadow", "brand",
+                   "delegation-chain", "identity-source",
+                   "dynamic-permissions", "ephemeral-credentials",
+                   "auto-revocation", "passport",
+                   "supply-chain", "version-pinner", "poisoned-tool",
+                   "floating-deps", "sbom", "ghost-agent",
+                   "semantic-gateway", "taint-tracker", "context-guard",
+                   "actions-guard", "drift-detector", "orchestrator",
+                   "bottleneck",
+                   "eu-ai-act-log", "acp-compliance", "commerce-compliance",
+                   "secrets-redaction", "tools-recommender",
+                   "root-cause", "attack-simulator", "red-team",
+                   "log-redactor", "intent-evaluator", "payment-simulator",
+                   "scan", "fix"}
     assert all(t["price_cents"] >= 0 for t in body["tools"])
     assert body["tools"][0]["endpoint"].startswith("POST /tools/")
+    assert {p["id"] for p in body["pipelines"]} == {
+        "pipeline-zero-trust", "pipeline-supply-chain",
+        "pipeline-contextual-firewall", "pipeline-compliance",
+        "pipeline-red-team"}
+    assert "Pipeline price = sum" in body["pricing_note"]
 
 
 def test_prompt_gate_requires_key(client):

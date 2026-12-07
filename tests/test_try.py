@@ -22,6 +22,7 @@ SECRET = 'API_KEY = "sk-live-1234567890abcdef"\n'
 def _tmp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("BILLING_DB", str(tmp_path / "billing.db"))
     monkeypatch.setenv("PROVENANCE_DB", str(tmp_path / "provenance.db"))
+    monkeypatch.setenv("SUITE2_DB", str(tmp_path / "suite2.db"))
     monkeypatch.setenv("RECEIVING_WALLET", WALLET)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     api_module._try_ip_day["day"] = ""

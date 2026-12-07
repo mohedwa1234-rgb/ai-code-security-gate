@@ -141,8 +141,9 @@ def test_tools_json_by_default(client):
     assert r.status_code == 200
     assert "application/json" in r.headers["content-type"]
     body = r.json()
-    assert len(body["tools"]) == 9
-    assert {t["id"] for t in body["tools"]} == set(TOOL_IDS)
+    assert len(body["tools"]) == 41
+    assert len(body["pipelines"]) == 5
+    assert {t["id"] for t in body["tools"]} >= set(TOOL_IDS)
 
 
 def test_tools_html_for_browser_accept(client):
@@ -160,7 +161,8 @@ def test_tools_json_with_explicit_json_accept(client):
     r = client.get("/tools", headers={"Accept": "application/json"})
     assert r.status_code == 200
     assert "application/json" in r.headers["content-type"]
-    assert len(r.json()["tools"]) == 9
+    assert len(r.json()["tools"]) == 41
+    assert len(r.json()["pipelines"]) == 5
 
 
 # ---------------------------------------------------------------------------
