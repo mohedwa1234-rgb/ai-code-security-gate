@@ -141,6 +141,13 @@ def test_landing_try_box_present(client):
     assert "gate-try-left" in t
     assert "scanTry()" in t
     assert "/scan/try" in t
+    # storage-safe: no unguarded localStorage read may abort the script and
+    # silently kill the scan button (scanTry never defined) when the browser
+    # blocks site data — the try box must degrade to in-memory storage
+    assert "function lsGet" in t
+    assert "lsGet('gate-lang')" in t
+    assert "localStorage.getItem('gate-lang')" not in t
+    assert "localStorage.getItem(TRY_KEY)" not in t
     assert "فحوصات مجانية متبقية" in t
     assert "Free trial scans left" in t
     assert "جرّب الفحص" in t

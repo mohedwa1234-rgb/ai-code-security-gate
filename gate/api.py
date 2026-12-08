@@ -412,6 +412,13 @@ def greet(name):
 </div>
 
 <script>
+// Safe browser storage: localStorage throws (SecurityError) when the browser
+// blocks site data (strict tracking protection, some embedded/cloud browsers).
+// One unguarded throw aborts this whole script, so scanTry is never defined
+// and the free-scan button dies silently. Fall back to memory instead.
+const __memStore = {};
+function lsGet(k){ try { return localStorage.getItem(k); } catch (e) { return (__memStore[k] !== undefined ? __memStore[k] : null); } }
+function lsSet(k, v){ try { localStorage.setItem(k, v); } catch (e) { __memStore[k] = v; } }
 const I18N = {
   ar: {
     subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
@@ -720,7 +727,7 @@ const I18N = {
     shadowUrlPh: 'https://example.com/app.log (optional — instead of text)'
   }
 };
-let lang = localStorage.getItem('gate-lang') || 'ar';
+let lang = lsGet('gate-lang') || 'ar';
 function applyLang(){
   const t = I18N[lang];
   document.documentElement.lang = lang;
@@ -745,7 +752,7 @@ function applyLang(){
     if (v !== null) el.textContent = v;
   });
   document.getElementById('langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
-  localStorage.setItem('gate-lang', lang);
+  lsSet('gate-lang', lang);
   renderRefLinks();
   if (typeof updateTryLeft === 'function') updateTryLeft();
 }
@@ -847,8 +854,8 @@ async function buyKey(){
   try {
     const r = await fetch('/billing/buy', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({tx_hash: tx, name: name || undefined,
-        ref: localStorage.getItem('gate-ref') || undefined,
-        link_token: localStorage.getItem('gate-ref-link') || undefined})});
+        ref: lsGet('gate-ref') || undefined,
+        link_token: lsGet('gate-ref-link') || undefined})});
     const d = await r.json();
     if (!r.ok) {
       const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].buyError;
@@ -866,27 +873,31 @@ async function buyKey(){
 const TRY_KEY = 'gate-try-left';
 const TRY_MAX = 5;
 function tryLeft(){
-  let n = parseInt(localStorage.getItem(TRY_KEY), 10);
-  if (isNaN(n)) { n = TRY_MAX; localStorage.setItem(TRY_KEY, String(n)); }
+  let n = parseInt(lsGet(TRY_KEY), 10);
+  if (isNaN(n)) { n = TRY_MAX; lsSet(TRY_KEY, String(n)); }
   return n;
 }
 function updateTryLeft(){
   const el = document.getElementById('tryLeft');
   if (!el) return;
-  const n = tryLeft();
+  let n;
+  try { n = tryLeft(); } catch (e) { n = TRY_MAX; }
   el.textContent = I18N[lang].tryLeft.replace('{n}', n);
   const done = n <= 0;
-  document.getElementById('code').disabled = done;
-  document.getElementById('scanBtn').disabled = done;
-  document.getElementById('tryDone').style.display = done ? 'block' : 'none';
+  const codeEl = document.getElementById('code');
+  const btnEl = document.getElementById('scanBtn');
+  const doneEl = document.getElementById('tryDone');
+  if (codeEl) codeEl.disabled = done;
+  if (btnEl) btnEl.disabled = done;
+  if (doneEl) doneEl.style.display = done ? 'block' : 'none';
 }
 async function scanTry(){
   const codeEl = document.getElementById('code');
   const verdictEl = document.getElementById('verdict');
-  if (!codeEl.value.trim()) { verdictEl.textContent = I18N[lang].tryEmpty; return; }
-  if (tryLeft() <= 0) { updateTryLeft(); return; }
-  verdictEl.textContent = I18N[lang].tryWorking;
   try {
+    if (!codeEl || !codeEl.value.trim()) { verdictEl.textContent = I18N[lang].tryEmpty; return; }
+    if (tryLeft() <= 0) { updateTryLeft(); return; }
+    verdictEl.textContent = I18N[lang].tryWorking;
     const r = await fetch('/scan/try',{method:'POST',headers:{'Content-Type':'application/json'},
       body: JSON.stringify({files:[{path:'app.py',content:codeEl.value}]})});
     const d = await r.json();
@@ -895,7 +906,7 @@ async function scanTry(){
     verdictEl.textContent = emoji+' '+d.verdict+' — Critical: '+d.counts.critical+' | High: '+d.counts.high+' | '+I18N[lang].secrets+': '+d.secrets;
     document.getElementById('out').textContent = JSON.stringify(d,null,2);
     noteResult('scan', 'out', d);
-    localStorage.setItem(TRY_KEY, String(tryLeft() - 1));
+    lsSet(TRY_KEY, String(tryLeft() - 1));
     updateTryLeft();
   } catch (e) { verdictEl.textContent = I18N[lang].tryError; }
 }

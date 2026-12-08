@@ -399,10 +399,10 @@ def test_landing_referral_section_and_ref_js(client):
     assert "/affiliate/links?code=" in r.text
     # no hardcoded live domain on the page (gating rule)
     assert "onrender.com" not in r.text
-    # the buy form captures ?ref= into localStorage and sends it
+    # the buy form captures ?ref= into safe storage and sends it
     assert "captureRef" in r.text
     assert "gate-ref" in r.text
-    assert "localStorage.getItem('gate-ref')" in r.text
+    assert "lsGet('gate-ref')" in r.text
 
 
 # ---- health endpoint: JSON for machines, readable page for browsers ----
