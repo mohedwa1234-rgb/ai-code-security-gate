@@ -207,6 +207,39 @@ def test_billing_key_admin_and_balance(client, monkeypatch):
     assert r.json()["free_scans_left"] == billing.FREE_SCANS_PER_KEY
 
 
+def test_billing_credit_admin(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-secret")
+    import gate.api as api
+    monkeypatch.setattr(api, "ADMIN_TOKEN", "admin-secret")
+    r = client.post("/billing/key", json={"name": "gift"},
+                    headers={"X-Admin-Token": "admin-secret"})
+    assert r.status_code == 200
+    key_id = r.json()["key_id"]
+    new_key = r.json()["api_key"]
+    # wrong admin token
+    r = client.post("/billing/credit", json={"key_id": key_id, "cents": 3000},
+                    headers={"X-Admin-Token": "wrong"})
+    assert r.status_code == 401
+    # bad amounts
+    for cents in (0, -5, 10_001):
+        r = client.post("/billing/credit", json={"key_id": key_id, "cents": cents},
+                        headers={"X-Admin-Token": "admin-secret"})
+        assert r.status_code == 400
+    # unknown key
+    r = client.post("/billing/credit", json={"key_id": 999999, "cents": 100},
+                    headers={"X-Admin-Token": "admin-secret"})
+    assert r.status_code == 404
+    # grant $30 (month key): 600 scans of value
+    r = client.post("/billing/credit", json={"key_id": key_id, "cents": 3000},
+                    headers={"X-Admin-Token": "admin-secret"})
+    assert r.status_code == 200
+    assert r.json()["balance_cents"] == 3000
+    assert r.json()["credited_cents"] == 3000
+    r = client.get("/billing/balance", headers={"X-API-Key": new_key})
+    assert r.status_code == 200
+    assert r.json()["balance_cents"] == 3000
+
+
 def test_mcp_mounted_on_same_service(client):
     """MCP over HTTP مركَّب على نفس خدمة الـ API — يحمي من كسر الربط
     (lifespan والمسار) عند أي تعديل لاحق."""

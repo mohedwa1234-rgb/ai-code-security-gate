@@ -3472,6 +3472,30 @@ def create_api_key(payload: KeyCreateIn,
             "free_scans": billing.FREE_SCANS_PER_KEY,
             "warning": "Save this key now — it will not be shown again."}
 
+class CreditIn(BaseModel):
+    key_id: int
+    cents: int
+
+@app.post("/billing/credit")
+def credit_api_key(payload: CreditIn,
+                   x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """يضيف رصيداً لمفتاح — للمالك فقط (X-Admin-Token = ADMIN_TOKEN).
+    للمنح (مفاتيح الهدايا ومفاتيح الشهر) بدون تحويل USDC على السلسلة.
+    الحد الأقصى 10,000 سنت ($100) لكل استدعاء."""
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=503,
+                            detail="key credit is disabled: ADMIN_TOKEN is not configured")
+    if x_admin_token != ADMIN_TOKEN:
+        raise HTTPException(status_code=401, detail="invalid admin token")
+    if payload.cents <= 0 or payload.cents > 10_000:
+        raise HTTPException(status_code=400,
+                            detail="cents must be between 1 and 10000")
+    try:
+        info = billing.credit(payload.key_id, payload.cents)
+    except billing.InvalidKey:
+        raise HTTPException(status_code=404, detail="unknown key_id")
+    return {"key_id": payload.key_id, "credited_cents": payload.cents, **info}
+
 @app.get("/billing/balance")
 def get_balance(x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     row = billing.verify_key(x_api_key or "")
