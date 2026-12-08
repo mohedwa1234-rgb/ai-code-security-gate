@@ -1127,7 +1127,10 @@ function showBatchResult(d){
   if (d.skipped && d.skipped.length) {
     lines.push((lang === 'ar' ? 'المتخطاة:' : 'Skipped:') + ' ' + d.skipped.map(function(s){ return s.path; }).join(', '));
   }
-  out.textContent = lines.filter(Boolean).join('\n');
+  // NB: never use a backslash-n string literal in this script: it lives
+  // inside a Python string, so it would become a real newline and break
+  // the whole script (killing every button on the page with no error).
+  out.textContent = lines.filter(Boolean).join(String.fromCharCode(10));
 }
 function readFilesAsText(fileList){
   return Promise.all(Array.prototype.map.call(fileList, function(f){
@@ -1179,7 +1182,7 @@ async function scanBatch(){
     try { d = await r.json(); } catch (e) {}
     if (r.status === 401) { out.textContent = I18N[lang].toolsNoKey; return; }
     if (r.status === 402 && d.detail && d.detail.message) {
-      out.textContent = d.detail.message + '\n' + JSON.stringify(d.detail, null, 2);
+      out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2);
       return;
     }
     if (r.status === 202 && d.job_id) {

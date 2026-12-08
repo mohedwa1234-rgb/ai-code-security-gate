@@ -177,3 +177,24 @@ def test_try_does_not_consume_key_free_scans(client):
     assert r.status_code == 200
     row = billing.verify_key(key)
     assert row["free_scans_used"] == 0
+
+def test_landing_script_parses(client, tmp_path):
+    """Regression: a JS syntax error anywhere in the landing script kills
+    every button on the page (scanTry is never defined) with zero feedback.
+    The script lives inside a Python string, so a backslash-n literal
+    becomes a real newline and breaks parsing — node --check catches it."""
+    import re
+    import shutil
+    import subprocess
+
+    if shutil.which("node") is None:
+        pytest.skip("node not available")
+    r = client.get("/")
+    assert r.status_code == 200
+    blocks = re.findall(r"<script>(.*?)</script>", r.text, re.S)
+    main = next((b for b in blocks if "async function scanTry" in b), None)
+    assert main is not None
+    p = tmp_path / "landing.js"
+    p.write_text(main, encoding="utf-8")
+    res = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
