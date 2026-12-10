@@ -330,9 +330,9 @@ def _client_secret_ok(client_id: str, secret: str | None) -> bool:
         row = _fetchone(
             "SELECT client_secret_hash FROM oauth_clients "
             "WHERE client_id = ?", (client_id,))
-        if row and row[0]:
+        if row and row["client_secret_hash"]:
             return bool(secret) and hmac.compare_digest(
-                _hash(secret or ""), row[0])
+                _hash(secret or ""), row["client_secret_hash"])
     return True
 
 
@@ -349,7 +349,7 @@ def _redirect_uri_ok(client_id: str, redirect_uri: str) -> bool:
             (client_id,))
         if row:
             try:
-                registered = json.loads(row[0])
+                registered = json.loads(row["redirect_uris"])
             except (ValueError, TypeError):
                 registered = []
             return redirect_uri in registered
@@ -469,8 +469,10 @@ def _execute(conn, sql, params=()):
 
 
 def _fetchone(sql, params=()):
-    """One row or None. Rows are dicts on Postgres, sqlite3.Row on
-    SQLite — both support row[0] and row["col"]."""
+    """One row or None. Rows are dicts on Postgres (plain dict) and
+    sqlite3.Row on SQLite — ALWAYS access by column name
+    (row["col"]), never by index: psycopg's dict rows raise KeyError
+    on row[0], which 500s the live server while SQLite tests pass."""
     with _connect() as conn:
         cur = _execute(conn, sql, params)
         return cur.fetchone()

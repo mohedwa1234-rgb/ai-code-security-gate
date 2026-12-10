@@ -192,6 +192,40 @@ def test_dcr_client_cannot_use_unregistered_redirect(client):
     assert r.status_code == 400
 
 
+def test_dcr_lookups_work_with_plain_dict_rows(client, monkeypatch):
+    """Regression: on Postgres, psycopg returns plain dict rows —
+    row[0] raises KeyError and 500s the live authorize/token flow
+    while SQLite tests pass (sqlite3.Row supports [0]). DCR lookups
+    must access columns by name only. This test feeds plain dicts
+    (what psycopg returns) into the lookup helpers."""
+    import json as _json
+
+    import gate.oauth as _oauth
+
+    client_id = "gate_dcr_0123456789abcdef01234567"
+    stored = {
+        "client_id": client_id,
+        "client_secret_hash": _oauth._hash("gate_dcs_secret-xyz"),
+        "redirect_uris": _json.dumps([CLAUDE_CB]),
+    }
+
+    def _fake_fetchone(sql, params=()):
+        if "client_secret_hash" in sql:
+            return {"client_secret_hash": stored["client_secret_hash"]}
+        if "redirect_uris" in sql:
+            return {"redirect_uris": stored["redirect_uris"]}
+        return {"client_id": client_id}
+
+    monkeypatch.setattr(_oauth, "_fetchone", _fake_fetchone)
+    assert _oauth._client_id_ok(client_id) is True
+    assert _oauth._redirect_uri_ok(client_id, CLAUDE_CB) is True
+    assert _oauth._redirect_uri_ok(client_id, CHATGPT_CB) is False
+    assert _oauth._client_secret_ok(client_id, None) is False
+    assert _oauth._client_secret_ok(client_id, "wrong") is False
+    assert _oauth._client_secret_ok(client_id, "gate_dcs_secret-xyz") \
+        is True
+
+
 # ---- platform redirect URIs ----
 
 def test_claude_redirect_accepted_for_plain_client(client):
