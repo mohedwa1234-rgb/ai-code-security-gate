@@ -1,0 +1,1 @@
+{"mcpServers":{"ai-code-security-gate":{"headers":{"X-API-Key":"${GATE_API_KEY}"},"type":"http","url":"https://ai-code-security-gate.onrender.com/mcp"}}}
