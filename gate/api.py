@@ -259,18 +259,13 @@ code{word-break:break-all}
 @media print{body *{visibility:hidden!important}#pdfPrintArea{display:block!important;visibility:visible!important;position:absolute;top:0;left:0;width:100%}#pdfPrintArea *{visibility:visible!important}}</style></head><body>
 <div class="top"><h1>🛡️ AI Code Security Gate</h1>
 <button class="lang" id="langBtn" onclick="toggleLang()">English</button></div>
+<h2 id="heroLine" data-i18n="heroLine" style="font-size:clamp(26px,7vw,36px);line-height:1.3;margin:18px 0 4px">الذكاء الاصطناعي كتب كودك — مين فحصه؟</h2>
 <p style="margin:12px 0 2px"><a href="https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate"><img src="https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg" alt="mcptry score 100/100" style="height:40px;width:auto"></a></p>
 <p style="margin:2px 0"><b data-i18n="mcptryScoreLine">تقييم مستقل 100/100 على mcptry</b></p>
 <p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
 <!--PROMO_BANNER_START--><div id="promoBanner" style="background:#f4f4f4;border:2px solid #111;border-radius:10px;padding:14px;margin:16px 0"><b data-i18n="promoBanner">عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.</b></div><!--PROMO_BANNER_END-->
-<h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
-<ol>
-<li data-i18n="how1"><b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.</li>
-<li data-i18n="how2"><b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.</li>
-<li data-i18n="how3"><b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.</li>
-</ol>
 <!--MERGE_SECTION-->
 <h2 data-i18n="tryTitle">جرّب الفحص — 5 فحوصات مجانية</h2>
 <p data-i18n="tryText">الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.</p>
@@ -284,6 +279,12 @@ def greet(name):
 <pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
 <button id="scanPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveScanPdf()" data-i18n="savePdf">حفظ كـ PDF</button>
 <p id="tryDone" style="display:none"><span data-i18n="tryDone">انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.</span> <a href="#buyForm" data-i18n="tryBuyLink">اشترِ مفتاحك</a></p>
+<h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
+<ol>
+<li data-i18n="how1"><b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أعلاه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.</li>
+<li data-i18n="how2"><b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.</li>
+<li data-i18n="how3"><b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.</li>
+</ol>
 <h2 data-i18n="batchTitle">الفحص الجماعي وقائمة العزل</h2>
 <p data-i18n="batchText">أرسل أي عدد من الملفات دفعة واحدة — بلا حد: السليم يمر، وأي ملف فيه مشكلة (WARN أو FAIL) يدخل قائمة عزل ظاهرة — لا يُخفى أبداً ولا يُدمج — ويصلك تقرير كامل بعدد السليم والمعزول وعرض إصلاح. الدفعات الكبيرة تعمل كمهمة خلفية وتتابع تقدمها من قسم الدفعة أدناه، وتقريرها الكامل ملف PDF واحد. الإصلاح التلقائي اختياري: دورة أمان مكتملة (إصلاح + إعادة فحص + تحقق مزدوج مستقل + سجل إثبات) بـ 25 سنت لكل ملف يكمل الدورة فقط، وبعد تأكيدك أنت قبل أي خصم. التكلفة الكاملة للملف من الفحص حتى الإصلاح المكتمل: 30 سنتاً (5 فحص + 25 دورة). الإصلاح يرسل الملف إلى مصلح ذكاء اصطناعي (Gemini) ليصحح المشاكل المكتشفة.</p>
 <div class="tool-box" id="batchBox">
@@ -481,11 +482,12 @@ function lsSet(k, v){ try { localStorage.setItem(k, v); } catch (e) { __memStore
 const I18N = {
   ar: {
     subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
+    heroLine: 'الذكاء الاصطناعي كتب كودك — مين فحصه؟',
     policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
     promoBanner: 'عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.',
     title: 'AI Code Security Gate — بوابة أمان الكود',
     howTitle: 'كيف يعمل النظام؟',
-    how1: '<b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.',
+    how1: '<b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أعلاه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.',
     how2: '<b>البوابة تفحصه:</b> تبحث عن أسرار مكشوفة، حقن SQL، حقن أوامر، eval/exec، وغيرها — بأدوات Semgrep و Gitleaks و Bandit وكاشفات مدمجة.',
     how3: '<b>يصدر الحكم:</b> <b>PASS</b> يعني الكود جاهز للشحن، <b>WARN</b> يمر مع تحذير، <b>FAIL</b> يعني محظور الدمج — مع تعليق جاهز للنشر على الـ PR.',
     batchTitle: 'الفحص الجماعي وقائمة العزل',
@@ -645,11 +647,12 @@ const I18N = {
   },
   en: {
     subtitle: 'AI-generated code security gate — 5 free trial scans, then buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
+    heroLine: 'AI wrote your code. Who checked it?',
     policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
     promoBanner: 'Launch offer — 200 free scans for every new key until 31 December 2026. The free scans cover scanning, all 41 tools and all 5 pipelines. After that, new keys go back to 20 free scans.',
     title: 'AI Code Security Gate',
     howTitle: 'How does it work?',
-    how1: '<b>Try it free:</b> paste code in the trial box below and scan it instantly — 5 free trial scans, then buy a key from the buy section to keep scanning.',
+    how1: '<b>Try it free:</b> paste code in the trial box above and scan it instantly — 5 free trial scans, then buy a key from the buy section to keep scanning.',
     how2: '<b>The gate scans it:</b> looking for exposed secrets, SQL injection, command injection, eval/exec and more — with Semgrep, Gitleaks, Bandit and built-in detectors.',
     how3: '<b>It issues a verdict:</b> <b>PASS</b> means ready to ship, <b>WARN</b> passes with a warning, <b>FAIL</b> means merging is blocked — with a comment ready to post on the PR.',
     batchTitle: 'Batch scanning & quarantine list',
