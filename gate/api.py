@@ -1671,6 +1671,40 @@ TERMS_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 </body></html>"""
 
 
+REFUNDS_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Refund Policy — AI Code Security Gate</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.7}h1{font-size:26px}h2{font-size:19px;margin-top:28px}</style>
+</head><body>
+<h1>Refund Policy — AI Code Security Gate</h1>
+<p>Last updated: 2026-12-11. Contact: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+
+<h2>1. Card payments (via Paddle)</h2>
+<p>One-time top-ups bought by card are refundable in full within 14 days of purchase if the purchased scans have not been used. If some scans were already used, we refund the unused balance. Refunds go back to the original payment card through Paddle, usually within 5–10 business days.</p>
+
+<h2>2. USDC top-ups</h2>
+<p>USDC top-ups verified on-chain are non-refundable once credited to an API key, because the blockchain transaction is final. The exception is a proven billing error (for example a duplicate charge or credit never received): in that case we re-credit the key or refund in USDC.</p>
+
+<h2>3. Free scans</h2>
+<p>Free scans (200 during the launch promo until 31 December 2026, 20 otherwise) involve no payment, so there is nothing to refund.</p>
+
+<h2>4. How to request a refund</h2>
+<p>Email <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a> with your key ID (never send the key value itself) and the transaction or order ID. We reply within 3 business days. Please contact us first before opening a chargeback — chargebacks freeze the key while the dispute is reviewed.</p>
+
+<h2>5. Changes</h2>
+<p>This policy may change; the current version is always at this page. See also the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
+
+<hr>
+<h2 dir="rtl" lang="ar">سياسة الاسترداد — بوابة أمان الكود</h2>
+<p dir="rtl" lang="ar">آخر تحديث: 2026-12-11. للتواصل: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+<p dir="rtl" lang="ar"><strong>١. الدفع بالبطاقة (عبر Paddle):</strong> الشحنات لمرة واحدة المدفوعة بالبطاقة قابلة للاسترداد كاملاً خلال ١٤ يوماً من الشراء إذا لم تُستخدم الفحوصات المشتراة. وإذا استُخدم جزء منها، نسترد الرصيد غير المستخدم. يُعاد المبلغ إلى البطاقة الأصلية عبر Paddle، عادة خلال ٥–١٠ أيام عمل.</p>
+<p dir="rtl" lang="ar"><strong>٢. شحن USDC:</strong> شحنات USDC المُتحقق منها على السلسلة غير قابلة للاسترداد بعد إضافتها إلى المفتاح، لأن معاملة البلوكشين نهائية. الاستثناء هو خطأ فوترة مثبت (مثل خصم مكرر أو رصيد لم يصل): حينها نعيد شحن المفتاح أو نسترد بـ USDC.</p>
+<p dir="rtl" lang="ar"><strong>٣. الفحوصات المجانية:</strong> لا دفع فيها، فلا استرداد.</p>
+<p dir="rtl" lang="ar"><strong>٤. كيف تطلب استرداداً:</strong> راسل <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a> مع معرّف مفتاحك (لا ترسل قيمة المفتاح نفسها) ومعرّف المعاملة أو الطلب. نرد خلال ٣ أيام عمل. رجاءً تواصل معنا أولاً قبل فتح نزاع استرداد (chargeback) — النزاع يجمّد المفتاح أثناء المراجعة.</p>
+<p dir="rtl" lang="ar"><strong>٥. التغييرات:</strong> قد تتغير هذه السياسة؛ النسخة الحالية دائماً في هذه الصفحة. راجع أيضاً <a href="/terms">شروط الخدمة</a> و<a href="/privacy">سياسة الخصوصية</a>.</p>
+</body></html>"""
+
+
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy():
     """صفحة سياسة الخصوصية — مطلوبة لدليل Claude Connectors."""
@@ -1682,6 +1716,12 @@ def terms():
     """صفحة شروط الخدمة — مطلوبة لدليل إضافات ChatGPT
     (termsOfServiceURL) ولدليل Claude Connectors."""
     return TERMS_HTML
+
+
+@app.get("/refunds", response_class=HTMLResponse)
+def refunds():
+    """صفحة سياسة الاسترداد — مطلوبة لتحقق Paddle."""
+    return REFUNDS_HTML
 
 
 @app.get("/.well-known/openai-apps-challenge")
