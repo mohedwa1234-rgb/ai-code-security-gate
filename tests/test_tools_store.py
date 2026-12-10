@@ -307,7 +307,10 @@ def test_store_i18n_data_complete(client):
             "searchPh", "noResults", "detailsBtn", "tryNow", "problemH",
             "howH", "pricingH", "mcpH", "mcpToolsLabel", "copyBtn", "copied",
             "mcpHint", "playLink", "buyTitle", "buyStep1", "buyStep2",
-            "buyStep3", "buyLink", "backHome", "savePdfBtn"}
+            "buyStep3", "buyLink", "backHome", "savePdfBtn",
+            "batchBtn", "batchLabel", "batchRun", "batchWorking",
+            "batchDone", "batchFailed", "batchProgress", "batchJobStarted",
+            "batchNoFiles", "needKey"}
     for lang in ("ar", "en"):
         assert set(ui[lang]) == keys, lang
         for k in keys:
@@ -415,3 +418,19 @@ def test_landing_boxes_intact(client):
     for tool_id in TOOL_IDS:
         assert f'id="tool-{tool_id}"' in r.text, tool_id
     assert 'id="toolKey"' in r.text
+
+
+def test_store_every_card_has_batch_scan(client):
+    """Every store card (41 tools + 5 pipelines) shows a batch-scan option
+    that opens its modal's batch section; every modal has the file picker
+    wired to POST /scan/batch with job tracking and per-file results."""
+    text = _html(client)
+    assert text.count('data-i18n="batchBtn"') == 46
+    assert text.count("openBatchModal('") == 46
+    assert text.count('id="storeBatchFiles-') == 46
+    assert text.count("runStoreBatch('") == 46
+    assert text.count('id="storeBatchOut-') == 46
+    assert "function runStoreBatch" in text
+    assert "function pollStoreBatchJob" in text
+    assert "function storeBatchLines" in text
+    assert "/scan/batch" in text

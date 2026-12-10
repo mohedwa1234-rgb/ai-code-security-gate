@@ -279,6 +279,20 @@ def greet(name):
 <pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
 <button id="scanPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveScanPdf()" data-i18n="savePdf">حفظ كـ PDF</button>
 <p id="tryDone" style="display:none"><span data-i18n="tryDone">انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.</span> <a href="#buyForm" data-i18n="tryBuyLink">اشترِ مفتاحك</a></p>
+<h2 data-i18n="freeTitle">احصل على مفتاح مجاني — بلا دفع</h2>
+<p data-i18n="freeText">اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.</p>
+<input id="freeEmail" data-i18n-ph="freeEmailPh" placeholder="بريدك الإلكتروني" style="width:100%;box-sizing:border-box;padding:10px;direction:ltr;text-align:left">
+<input id="freeName" data-i18n-ph="freeNamePh" placeholder="اسمك (اختياري)" style="width:100%;box-sizing:border-box;padding:10px;margin-top:8px">
+<br><br><button id="freeBtn" onclick="freeKey()" data-i18n="freeBtn">احصل على مفتاحي المجاني</button>
+<p id="freeMsg"></p>
+<div id="freeResult" style="display:none">
+<p data-i18n="buyKeyTitle">مفتاحك — احفظه الآن، لن يظهر مجدداً:</p>
+<div class="api-box"><div class="row"><code id="freeKey"></code>
+<button class="copy" onclick="copyText(document.getElementById('freeKey').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
+<p id="freeBalance"></p>
+</div>
+
+
 <h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
 <ol>
 <li data-i18n="how1"><b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أعلاه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.</li>
@@ -318,6 +332,11 @@ def greet(name):
 <button onclick="tryPromptGate()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="pgOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="pgPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('prompt-gate')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="pgBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('pgBatchFiles','pgBatchProg','pgBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="pgBatchProg" class="badge"></p>
+<pre id="pgBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-memory">
@@ -334,6 +353,11 @@ def greet(name):
 <button onclick="tryMemory()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="memOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="memPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('memory')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="memBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('memBatchFiles','memBatchProg','memBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="memBatchProg" class="badge"></p>
+<pre id="memBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-escrow">
@@ -350,6 +374,11 @@ def greet(name):
 <button onclick="tryEscrow()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="escOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="escPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('escrow')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="escBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('escBatchFiles','escBatchProg','escBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="escBatchProg" class="badge"></p>
+<pre id="escBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-media-check">
@@ -360,6 +389,11 @@ def greet(name):
 <button onclick="tryMediaCheck()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="mediaOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="mediaPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('media-check')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="mediaBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('mediaBatchFiles','mediaBatchProg','mediaBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="mediaBatchProg" class="badge"></p>
+<pre id="mediaBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-locks">
@@ -376,6 +410,11 @@ def greet(name):
 <button onclick="tryLocks()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="lockOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="lockPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('locks')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="lockBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('lockBatchFiles','lockBatchProg','lockBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="lockBatchProg" class="badge"></p>
+<pre id="lockBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-proof">
@@ -386,6 +425,11 @@ def greet(name):
 <button onclick="tryProof()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="proofOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="proofPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('proof')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="proofBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('proofBatchFiles','proofBatchProg','proofBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="proofBatchProg" class="badge"></p>
+<pre id="proofBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-spend">
@@ -402,6 +446,11 @@ def greet(name):
 <button onclick="trySpend()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="spendOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="spendPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('spend')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="spendBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('spendBatchFiles','spendBatchProg','spendBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="spendBatchProg" class="badge"></p>
+<pre id="spendBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-shadow">
@@ -414,6 +463,11 @@ def greet(name):
 <button onclick="tryShadow()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="shadowOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="shadowPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('shadow')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="shadowBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('shadowBatchFiles','shadowBatchProg','shadowBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="shadowBatchProg" class="badge"></p>
+<pre id="shadowBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <div class="tool-box" id="tool-brand">
@@ -427,22 +481,14 @@ def greet(name):
 <button onclick="tryBrand()" data-i18n="toolsTry">جرّب الأداة</button>
 <pre id="brandOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 <button id="brandPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveToolPdf('brand')" data-i18n="savePdf">حفظ كـ PDF</button>
+<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)</label>
+<input type="file" id="brandBatchFiles" multiple style="width:100%;box-sizing:border-box;padding:10px">
+<button onclick="runToolBatch('brandBatchFiles','brandBatchProg','brandBatchOut')" data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>
+<p id="brandBatchProg" class="badge"></p>
+<pre id="brandBatchOut" data-i18n="toolsResultHere">النتيجة ستظهر هنا…</pre>
 </div>
 
 <!--EXTRA_TOOLS-->
-
-<h2 data-i18n="freeTitle">احصل على مفتاح مجاني — بلا دفع</h2>
-<p data-i18n="freeText">اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.</p>
-<input id="freeEmail" data-i18n-ph="freeEmailPh" placeholder="بريدك الإلكتروني" style="width:100%;box-sizing:border-box;padding:10px;direction:ltr;text-align:left">
-<input id="freeName" data-i18n-ph="freeNamePh" placeholder="اسمك (اختياري)" style="width:100%;box-sizing:border-box;padding:10px;margin-top:8px">
-<br><br><button id="freeBtn" onclick="freeKey()" data-i18n="freeBtn">احصل على مفتاحي المجاني</button>
-<p id="freeMsg"></p>
-<div id="freeResult" style="display:none">
-<p data-i18n="buyKeyTitle">مفتاحك — احفظه الآن، لن يظهر مجدداً:</p>
-<div class="api-box"><div class="row"><code id="freeKey"></code>
-<button class="copy" onclick="copyText(document.getElementById('freeKey').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
-<p id="freeBalance"></p>
-</div>
 
 <h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
 <p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
@@ -542,6 +588,9 @@ const I18N = {
     mergeNeedTools: 'اختر أداة واحدة على الأقل.',
     mergeLoadError: 'تعذر تحميل المجموعات — حاول مجدداً.',
     mergeToolsWord: 'أدوات',
+    mergeKeyLabel: 'مفتاحك (X-API-Key) — يُستخدم للدمج',
+    toolBatchLabel: 'ملفات للفحص الجماعي — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)',
+    toolBatchBtn: 'افحص هذه الملفات جماعياً',
     tTitlePromptGate: 'بوابة حماية الأوامر — 1¢',
     tDescPromptGate: 'تنقية البريد والهاتف والبطاقات والأسرار من النص، وحظر عبارات حقن الأوامر.',
     tTitleMemory: 'الذاكرة المؤسسية — 2¢ لكل عملية',
@@ -707,6 +756,9 @@ const I18N = {
     mergeNeedTools: 'Pick at least one tool.',
     mergeLoadError: 'Could not load the groups — try again.',
     mergeToolsWord: 'tools',
+    mergeKeyLabel: 'Your key (X-API-Key) — used for merging',
+    toolBatchLabel: 'Files for batch scan — 5¢ per file (free scans first)',
+    toolBatchBtn: 'Batch-scan these files',
     tTitlePromptGate: 'Prompt Security & PII Gate — 1¢',
     tDescPromptGate: 'Redacts emails, phones, cards and secrets from text; blocks prompt-injection phrases.',
     tTitleMemory: 'Agent Context Memory — 2¢ per operation',
@@ -1027,11 +1079,11 @@ async function scanTry(){
 // ---- صناديق تجربة الأدوات التسع: تستدعي API الحقيقي بمفتاح المستخدم ----
 const TOOL_KEY = 'gate-api-key';
 function toolKey(){ return (document.getElementById('toolKey').value || '').trim(); }
-function saveToolKey(){ try { localStorage.setItem(TOOL_KEY, toolKey()); } catch (e) {} }
+function saveToolKey(){ try { localStorage.setItem(TOOL_KEY, toolKey()); } catch (e) {} var m = document.getElementById('mergeKey'); if (m) m.value = toolKey(); }
 function loadToolKey(){
   try {
     const k = localStorage.getItem(TOOL_KEY) || '';
-    if (k) document.getElementById('toolKey').value = k;
+    if (k) { document.getElementById('toolKey').value = k; var m = document.getElementById('mergeKey'); if (m) m.value = k; }
   } catch (e) {}
 }
 function val(id){ const el = document.getElementById(id); return el ? el.value.trim() : ''; }
@@ -1232,19 +1284,23 @@ function batchSummaryText(d){
   if (!d) return '';
   return (lang === 'ar' ? (d.summary_ar || '') : (d.summary_en || ''));
 }
-function showBatchResult(d){
-  var out = document.getElementById('batchOut');
-  var lines = [batchSummaryText(d)];
-  if (d.quarantine && d.quarantine.length) {
-    lines.push((lang === 'ar' ? 'المعزولة:' : 'Quarantined:') + ' ' + d.quarantine.map(function(q){ return q.path + ' (' + q.verdict + ')'; }).join(', '));
-  }
-  if (d.skipped && d.skipped.length) {
-    lines.push((lang === 'ar' ? 'المتخطاة:' : 'Skipped:') + ' ' + d.skipped.map(function(s){ return s.path; }).join(', '));
-  }
+function batchFileLines(d){
+  // نتيجة كل ملف على حدة: السليم والمعزول والمتخطى — تُستخدم في قسم
+  // الدفعة الرئيسي وفي الفحص الجماعي من أي صندوق أداة.
   // NB: never use a backslash-n string literal in this script: it lives
   // inside a Python string, so it would become a real newline and break
   // the whole script (killing every button on the page with no error).
-  out.textContent = lines.filter(Boolean).join(String.fromCharCode(10));
+  var lines = [batchSummaryText(d)];
+  (d.survivors || []).forEach(function(f){ lines.push(f.path + ' — PASS'); });
+  (d.quarantine || []).forEach(function(f){ lines.push(f.path + ' — ' + f.verdict); });
+  if (d.skipped && d.skipped.length) {
+    lines.push((lang === 'ar' ? 'المتخطاة:' : 'Skipped:') + ' ' + d.skipped.map(function(s){ return s.path; }).join(', '));
+  }
+  return lines.filter(Boolean).join(String.fromCharCode(10));
+}
+function showBatchResult(d){
+  var out = document.getElementById('batchOut');
+  out.textContent = batchFileLines(d);
 }
 function readFilesAsText(fileList){
   return Promise.all(Array.prototype.map.call(fileList, function(f){
@@ -1317,6 +1373,45 @@ async function scanBatch(){
     prog.textContent = I18N[lang].batchDone;
     showBatchResult(d);
     document.getElementById('batchPdfBtn').style.display = '';
+  } catch (e) { out.textContent = I18N[lang].tryError; }
+}
+// الفحص الجماعي من أي صندوق أداة: يقرأ الملفات المختارة ويرسلها إلى
+// POST /scan/batch نفسه (فحص الكود، 5¢/ملف من الفحوصات المجانية أولاً)
+// مع تتبع المهمة الخلفية نفسه، ويعرض نتيجة كل ملف على حدة.
+// ملاحظة صريحة: هذا فحص كود جماعي، لا تشغيل الأداة نفسها على الملفات —
+// كل أداة تأخذ مدخلات مختلفة، فلا يوجد فحص جماعي موحّد للأدوات كلها.
+async function runToolBatch(fileInputId, progId, outId){
+  var input = document.getElementById(fileInputId);
+  var prog = document.getElementById(progId);
+  var out = document.getElementById(outId);
+  var key = toolKey();
+  if (!key) { out.textContent = I18N[lang].toolsNeedKey; return; }
+  if (!input || !input.files || !input.files.length) { out.textContent = I18N[lang].batchNoFiles; return; }
+  prog.textContent = I18N[lang].batchWorking;
+  var files;
+  try { files = await readFilesAsText(input.files); } catch (e) { out.textContent = I18N[lang].tryError; return; }
+  try {
+    var r = await fetch('/scan/batch', {method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-API-Key': key},
+      body: JSON.stringify({files: files})});
+    var d = {};
+    try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { out.textContent = I18N[lang].toolsNoKey; return; }
+    if (r.status === 402 && d.detail && d.detail.message) {
+      out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2);
+      return;
+    }
+    if (r.status === 202 && d.job_id) {
+      prog.textContent = I18N[lang].batchJobStarted;
+      var result = await pollBatchJob(d.job_id, prog);
+      if (!result) return;
+      prog.textContent = I18N[lang].batchDone;
+      out.textContent = batchFileLines(result);
+      return;
+    }
+    if (!r.ok) { out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2); return; }
+    prog.textContent = I18N[lang].batchDone;
+    out.textContent = batchFileLines(d);
   } catch (e) { out.textContent = I18N[lang].tryError; }
 }
 function batchPdfRows(job){
@@ -3522,6 +3617,16 @@ def _generic_tool_box(entry: dict, params: list) -> str:
         f'style="display:none;margin-top:8px" '
         f'onclick="saveToolPdf(\'{_esc(tool_id)}\')" '
         f'data-i18n="savePdf">حفظ كـ PDF</button>\n'
+        f'<label data-i18n="toolBatchLabel">ملفات للفحص الجماعي — 5¢ لكل ملف '
+        f'(تُخصم من فحوصاتك المجانية أولاً)</label>\n'
+        f'<input type="file" id="batchFiles-{_esc(tool_id)}" multiple '
+        f'style="width:100%;box-sizing:border-box;padding:10px">\n'
+        f'<button onclick="runToolBatch(\'batchFiles-{_esc(tool_id)}\','
+        f'\'batchProg-{_esc(tool_id)}\',\'batchOut-{_esc(tool_id)}\')" '
+        f'data-i18n="toolBatchBtn">افحص هذه الملفات جماعياً</button>\n'
+        f'<p id="batchProg-{_esc(tool_id)}" class="badge"></p>\n'
+        f'<pre id="batchOut-{_esc(tool_id)}" data-i18n="toolsResultHere">'
+        f"النتيجة ستظهر هنا…</pre>\n"
         "</div>\n")
 
 
@@ -3628,6 +3733,9 @@ def _landing_merge_html() -> str:
 <button id="mergeToggleBtn" onclick="toggleMergePanel()"><span data-i18n="mergeToggle">دمج الأدوات</span> <span id="mergeChevron">▾</span></button>
 <div id="mergePanel" style="display:none">
 <div class="tool-box">
+<label for="mergeKey" data-i18n="mergeKeyLabel">مفتاحك (X-API-Key) — يُستخدم للدمج</label>
+<input id="mergeKey" type="password" data-i18n-ph="toolsKeyPh" placeholder="sk-gate-…" oninput="saveMergeKey()" style="font-family:monospace;direction:ltr;text-align:left">
+<p class="hint" data-i18n="toolsKeyHint">يُحفظ في متصفحك فقط (localStorage) ولا يُرسل إلا إلى هذا الموقع كترويسة X-API-Key — لا يُسجَّل ولا يُشارك مع أي طرف.</p>
 <label for="mergeName" data-i18n="mergeNameLabel">اسم المجموعة</label>
 <input id="mergeName" data-i18n-ph="mergeNamePh" placeholder="مثال: فحص أمني كامل">
 <p data-i18n="mergePickTools">اختر الأدوات المراد دمجها:</p>
@@ -3651,11 +3759,26 @@ function toggleMergePanel(){{
   document.getElementById('mergeChevron').textContent = open ? '▴' : '▾';
   if (open) loadMerges();
 }}
+function mergeKey(){{
+  // مفتاح قسم الدمج أولاً، ثم حقل مفتاح الأدوات أدناه، ثم التخزين المحلي —
+  // الدمج كان يقرأ حقل الأدوات البعيد فقط، فكان يفشل بصمت بلا مفتاح.
+  var m = document.getElementById('mergeKey');
+  if (m && m.value.trim()) return m.value.trim();
+  var t = document.getElementById('toolKey');
+  if (t && t.value.trim()) return t.value.trim();
+  try {{ return localStorage.getItem('gate-api-key') || ''; }} catch (e) {{ return ''; }}
+}}
+function saveMergeKey(){{
+  var k = mergeKey();
+  try {{ localStorage.setItem('gate-api-key', k); }} catch (e) {{}}
+  var t = document.getElementById('toolKey');
+  if (t) t.value = k;
+}}
 async function loadMerges(){{
   const list = document.getElementById('mergeList');
   const msg = document.getElementById('mergeMsg');
-  const key = toolKey();
-  if (!key) {{ list.innerHTML = ''; if (msg) msg.textContent = ''; return; }}
+  const key = mergeKey();
+  if (!key) {{ list.innerHTML = ''; if (msg) msg.textContent = I18N[lang].toolsNeedKey; return; }}
   try {{
     const r = await fetch('/api/v1/merges', {{headers: {{'X-API-Key': key}}}});
     if (!r.ok) {{ if (msg) msg.textContent = I18N[lang].mergeLoadError; return; }}
@@ -3674,7 +3797,7 @@ function renderMerges(items){{
 }}
 async function createMerge(){{
   const msg = document.getElementById('mergeMsg');
-  const key = toolKey();
+  const key = mergeKey();
   if (!key) {{ msg.textContent = I18N[lang].toolsNeedKey; return; }}
   const name = val('mergeName');
   const ids = Array.from(document.querySelectorAll('#mergeChecklist input[data-merge-tool]:checked')).map(function(el){{ return el.getAttribute('data-merge-tool'); }});
@@ -3694,7 +3817,7 @@ async function createMerge(){{
 }}
 async function runMerge(id){{
   const out = document.getElementById('mergeOut');
-  const key = toolKey();
+  const key = mergeKey();
   if (!key) {{ out.textContent = I18N[lang].toolsNeedKey; return; }}
   let inputs = {{}};
   const raw = val('mergeInputs');
@@ -3713,7 +3836,7 @@ async function runMerge(id){{
   }} catch (e) {{ out.textContent = I18N[lang].tryError; }}
 }}
 async function unlinkMerge(id){{
-  const key = toolKey();
+  const key = mergeKey();
   if (!key) return;
   try {{
     const r = await fetch('/api/v1/merges/' + id, {{method:'DELETE', headers:{{'X-API-Key':key}}}});

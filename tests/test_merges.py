@@ -320,6 +320,53 @@ def test_landing_has_merge_section(client):
         assert f'data-merge-tool="{tool_id}"' in r.text, tool_id
 
 
+def test_merge_section_has_own_key_input(client):
+    """Regression: the merge section used to read the single #toolKey input
+    far below it, so merging failed with 'paste your key' and there was
+    nowhere in the merge section to paste one. It now has its own key
+    field, synced with #toolKey through localStorage."""
+    r = client.get("/")
+    assert r.status_code == 200
+    text = r.text
+    assert 'id="mergeKey"' in text
+    assert 'oninput="saveMergeKey()"' in text
+    assert "function mergeKey()" in text
+    assert "function saveMergeKey()" in text
+    # The key field sits inside the merge panel, before the group name.
+    assert text.index('id="mergeKey"') < text.index('id="mergeName"')
+    # Every merge call uses the merge key, not the distant tool key.
+    for fn in ("loadMerges", "createMerge", "runMerge", "unlinkMerge"):
+        body = text[text.index("function %s" % fn):]
+        assert "mergeKey()" in body[:1500], fn
+
+
+def test_free_key_form_is_above_buy_section(client):
+    """The free-key form moved directly under the hero try-it box, above
+    the USDC buy section (which is untouched below it)."""
+    r = client.get("/")
+    assert r.status_code == 200
+    text = r.text
+    assert text.index('id="freeEmail"') < text.index('id="buyForm"')
+    assert text.index('id="freeEmail"') < text.index('data-i18n="howTitle"')
+    assert text.index('id="freeBtn"') < text.index('id="buyBtn"')
+
+
+def test_every_landing_tool_box_has_batch_scan(client):
+    """Every tool box on the landing page (9 hand-written + 30 generated +
+    5 pipelines) has a batch-scan control wired to POST /scan/batch."""
+    r = client.get("/")
+    assert r.status_code == 200
+    text = r.text
+    assert "async function runToolBatch" in text
+    assert "function batchFileLines" in text
+    assert text.count("runToolBatch('") == 44
+    assert text.count('id="batchFiles-') == 35
+    for prefix in ("pg", "mem", "esc", "media", "lock", "proof", "spend",
+                   "shadow", "brand"):
+        assert f'id="{prefix}BatchFiles"' in text, prefix
+        assert f'id="{prefix}BatchOut"' in text, prefix
+
+
 def test_store_links_to_landing_boxes_and_merge_note(client):
     r = client.get("/tools", headers={"Accept": "text/html"})
     assert r.status_code == 200

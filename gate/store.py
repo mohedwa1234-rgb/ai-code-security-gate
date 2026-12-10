@@ -1243,6 +1243,16 @@ STORE_UI = {
         "mcpToolsLabel": "أداة MCP:",
         "copyBtn": "نسخ كود التثبيت",
         "savePdfBtn": "حفظ كـ PDF",
+        "batchBtn": "فحص جماعي",
+        "batchLabel": "فحص جماعي للملفات — 5¢ لكل ملف (تُخصم من فحوصاتك المجانية أولاً)",
+        "batchRun": "افحص هذه الملفات جماعياً",
+        "batchWorking": "جارٍ فحص الدفعة…",
+        "batchDone": "اكتمل الفحص.",
+        "batchFailed": "تعذّر إكمال الفحص.",
+        "batchProgress": "تم فحص {done} من {total} ملف…",
+        "batchJobStarted": "بدأت الدفعة كمهمة خلفية — تابع التقدم هنا.",
+        "batchNoFiles": "اختر ملفاً واحداً على الأقل.",
+        "needKey": "الصق مفتاحك أولاً في الحقل أعلاه — الفحص الجماعي يتطلب مفتاحاً.",
         "copied": "تم النسخ ✓",
         "mcpHint": "الصق هذا في إعدادات MCP لعميلك (Claude / Cursor) — "
                    "المفتاح يُرسل كترويسة X-API-Key.",
@@ -1287,6 +1297,16 @@ STORE_UI = {
         "mcpToolsLabel": "MCP tools:",
         "copyBtn": "Copy install code",
         "savePdfBtn": "Save as PDF",
+        "batchBtn": "Batch scan",
+        "batchLabel": "Batch scan files — 5¢ per file (free scans first)",
+        "batchRun": "Batch-scan these files",
+        "batchWorking": "Scanning batch…",
+        "batchDone": "Scan complete.",
+        "batchFailed": "Batch could not be completed.",
+        "batchProgress": "Scanned {done} of {total} files…",
+        "batchJobStarted": "Batch started as a background job — follow progress here.",
+        "batchNoFiles": "Choose at least one file.",
+        "needKey": "Paste your key in the field above first — batch scan requires a key.",
         "copied": "Copied ✓",
         "mcpHint": "Paste this into your MCP client's settings (Claude / "
                    "Cursor) — the key is sent as an X-API-Key header.",
@@ -1326,6 +1346,7 @@ def _card(t: dict, try_link: bool = True) -> str:
         + '<p class="problem" data-tool-problem>' + html.escape(c["problem"]) + "</p>"
         + '<div class="card-actions">'
         + '<button data-i18n="detailsBtn" onclick="openModal(\'' + t["id"] + '\')">التفاصيل والتجربة</button>'
+        + '<button data-i18n="batchBtn" onclick="openBatchModal(\'' + t["id"] + '\')">فحص جماعي</button>'
         + try_html
         + "</div></article>"
     )
@@ -1343,6 +1364,16 @@ def _modal(t: dict, try_link: bool = True) -> str:
     pdf_html = ('<button class="copy-config" data-i18n="savePdfBtn" '
                 'style="margin-top:10px" onclick="saveStorePdf(\'' + t["id"]
                 + '\')">حفظ كـ PDF</button>')
+    batch_html = (
+        '<h4 data-i18n="batchLabel">فحص جماعي للملفات — 5¢ لكل ملف '
+        '(تُخصم من فحوصاتك المجانية أولاً)</h4>'
+        '<input type="file" id="storeBatchFiles-' + t["id"] + '" multiple '
+        'style="width:100%;box-sizing:border-box;padding:10px">'
+        '<button class="copy-config" data-i18n="batchRun" '
+        'style="margin-top:10px" onclick="runStoreBatch(\'' + t["id"]
+        + '\')">افحص هذه الملفات جماعياً</button>'
+        '<p id="storeBatchProg-' + t["id"] + '" class="hint"></p>'
+        '<pre id="storeBatchOut-' + t["id"] + '">النتيجة ستظهر هنا…</pre>')
     return (
         '<div class="modal" id="modal-' + t["id"] + '" onclick="if(event.target===this)closeModal(\''
         + t["id"] + '\')">'
@@ -1365,6 +1396,7 @@ def _modal(t: dict, try_link: bool = True) -> str:
         + "(Claude / Cursor) — المفتاح يُرسل كترويسة X-API-Key.</p>"
         + play_html
         + pdf_html
+        + batch_html
         + "</div></div>"
     )
 
@@ -1488,6 +1520,69 @@ function fallbackCopy(text){ var ta = document.createElement('textarea'); ta.val
 function copyMcpConfig(btn){ var text = mcpConfigText(); function done(){ btn.textContent = STORE_UI[storeLang].copied; setTimeout(function(){ btn.textContent = STORE_UI[storeLang].copyBtn; }, 2000); } if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); }); } else { fallbackCopy(text); done(); } }
 function openModal(id){ var m = document.getElementById('modal-' + id); if (m) m.style.display = 'block'; }
 function closeModal(id){ var m = document.getElementById('modal-' + id); if (m) m.style.display = 'none'; }
+function openBatchModal(id){ var m = document.getElementById('modal-' + id); if (m) { m.style.display = 'block'; var s = document.getElementById('storeBatchFiles-' + id); if (s) s.scrollIntoView({block: 'nearest'}); } }
+function readStoreFiles(fileList){
+  return Promise.all(Array.prototype.map.call(fileList, function(f){
+    return new Promise(function(resolve){
+      var r = new FileReader();
+      r.onload = function(){ resolve({path: f.name, content: String(r.result || '')}); };
+      r.onerror = function(){ resolve({path: f.name, content: ''}); };
+      r.readAsText(f);
+    });
+  }));
+}
+function storeBatchLines(d){
+  var lines = [storeLang === 'ar' ? (d.summary_ar || '') : (d.summary_en || '')];
+  (d.survivors || []).forEach(function(f){ lines.push(f.path + ' — PASS'); });
+  (d.quarantine || []).forEach(function(f){ lines.push(f.path + ' — ' + f.verdict); });
+  if (d.skipped && d.skipped.length) { lines.push((storeLang === 'ar' ? 'المتخطاة:' : 'Skipped:') + ' ' + d.skipped.map(function(s){ return s.path; }).join(', ')); }
+  return lines.filter(Boolean).join(String.fromCharCode(10));
+}
+async function pollStoreBatchJob(jobId, prog){
+  var key = storeKey();
+  for (var i = 0; i < 900; i++) {
+    await new Promise(function(res){ setTimeout(res, 2000); });
+    try {
+      var r = await fetch('/scan/batch/jobs/' + encodeURIComponent(jobId), {headers: {'X-API-Key': key}});
+      var d = await r.json();
+      if (!r.ok) { prog.textContent = STORE_UI[storeLang].batchFailed; return null; }
+      if (d.status === 'done') { return d.result; }
+      if (d.status === 'failed' || d.status === 'interrupted') { prog.textContent = STORE_UI[storeLang].batchFailed + (d.error ? ' ' + d.error : ''); return null; }
+      prog.textContent = STORE_UI[storeLang].batchProgress.replace('{done}', d.scanned_files).replace('{total}', d.total_files);
+    } catch (e) {}
+  }
+  prog.textContent = STORE_UI[storeLang].batchFailed;
+  return null;
+}
+async function runStoreBatch(id){
+  var input = document.getElementById('storeBatchFiles-' + id);
+  var prog = document.getElementById('storeBatchProg-' + id);
+  var out = document.getElementById('storeBatchOut-' + id);
+  var key = storeKey();
+  if (!key) { out.textContent = STORE_UI[storeLang].needKey; return; }
+  if (!input || !input.files || !input.files.length) { out.textContent = STORE_UI[storeLang].batchNoFiles; return; }
+  prog.textContent = STORE_UI[storeLang].batchWorking;
+  var files;
+  try { files = await readStoreFiles(input.files); } catch (e) { out.textContent = STORE_UI[storeLang].batchFailed; return; }
+  try {
+    var r = await fetch('/scan/batch', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-API-Key': key}, body: JSON.stringify({files: files})});
+    var d = {};
+    try { d = await r.json(); } catch (e) {}
+    if (r.status === 401) { out.textContent = STORE_UI[storeLang].needKey; return; }
+    if (r.status === 402 && d.detail && d.detail.message) { out.textContent = d.detail.message + String.fromCharCode(10) + JSON.stringify(d.detail, null, 2); return; }
+    if (r.status === 202 && d.job_id) {
+      prog.textContent = STORE_UI[storeLang].batchJobStarted;
+      var result = await pollStoreBatchJob(d.job_id, prog);
+      if (!result) return;
+      prog.textContent = STORE_UI[storeLang].batchDone;
+      out.textContent = storeBatchLines(result);
+      return;
+    }
+    if (!r.ok) { out.textContent = typeof d.detail === 'string' ? d.detail : JSON.stringify(d, null, 2); return; }
+    prog.textContent = STORE_UI[storeLang].batchDone;
+    out.textContent = storeBatchLines(d);
+  } catch (e) { out.textContent = STORE_UI[storeLang].batchFailed; }
+}
 document.addEventListener('keydown', function(e){ if (e.key === 'Escape') { var ms = document.querySelectorAll('.modal'); for (var i = 0; i < ms.length; i++) { ms[i].style.display = 'none'; } } });
 function filterCards(){ var q = (document.getElementById('storeSearch').value || '').trim().toLowerCase(); var cards = document.querySelectorAll('.card'); var shown = 0; for (var i = 0; i < cards.length; i++) { var hay = cards[i].getAttribute('data-search') || ''; var ok = !q || hay.toLowerCase().indexOf(q) !== -1; cards[i].style.display = ok ? '' : 'none'; if (ok) shown++; } var none = document.getElementById('noResults'); if (none) none.style.display = shown ? 'none' : 'block'; }
 
