@@ -15,6 +15,9 @@
      أو يشتري العميل مفتاحه ذاتياً: يرسل USDC ثم يستدعي POST /billing/buy
      مع {tx_hash} — نتحقق من التحويل وننشئ له مفتاحاً مشحوناً فوراً
      (نفس المعاملة لا تُحتسب مرتين — لا لشحنة ولا لشراء).
+     أو يأخذ مفتاحاً مجانياً ذاتياً: POST /billing/key/free مع {email, name}
+     — بلا دفع، مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح مجانية يومياً
+     من الشبكة الواحدة (هاش البريد وهاش IP فقط — لا يُحفظ أيٌّ منهما خاماً).
   2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (RECEIVING_WALLET).
   3. العميل يستدعي POST /billing/topup مع {api_key, tx_hash} — نتحقق من
      التحويل على السلسلة عبر RPC عام، ونضيف الرصيد.
@@ -28,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import urllib.error
@@ -65,6 +69,21 @@ def _promo_active() -> bool:
 def new_key_free_scans() -> int:
     """عدد الفحوصات المجانية لمفتاح جديد يُنشأ الآن."""
     return PROMO_FREE_SCANS if _promo_active() else FREE_SCANS_PER_KEY
+
+
+# المفتاح المجاني الذاتي: مفتاح واحد لكل بريد إلكتروني، وبحد أقصى
+# FREE_KEYS_PER_IP_PER_DAY مفاتيح مجانية يومياً من الشبكة الواحدة.
+FREE_KEYS_PER_IP_PER_DAY = int(os.environ.get("FREE_KEYS_PER_IP_PER_DAY", "5"))
+
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+class InvalidEmail(Exception):
+    """بريد إلكتروني غير صالح لنموذج المفتاح المجاني."""
+
+
+class FreeKeyLimit(Exception):
+    """تجاوز حد المفاتيح المجانية (بريد مستخدَم أو سقف الشبكة اليومي)."""
 
 BASE_RPC_URL = os.environ.get("BASE_RPC_URL", "https://mainnet.base.org")
 BASE_CHAIN_ID = 8453
@@ -120,6 +139,13 @@ CREATE TABLE IF NOT EXISTS topups (
     tx_hash TEXT PRIMARY KEY,
     key_id INTEGER NOT NULL,
     amount_cents INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS free_key_claims (
+    email_hash TEXT PRIMARY KEY,
+    ip_hash TEXT NOT NULL,
+    key_id INTEGER NOT NULL,
+    claim_day TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 """
@@ -205,6 +231,65 @@ def create_key(name: str) -> tuple[str, int]:
                 (_hash_key(key), name, _now(), total))
             key_id = cur.lastrowid
         return key, key_id
+
+
+def create_free_key(email: str, name: str | None,
+                    ip_hash: str = "") -> dict:
+    """أنشئ مفتاحاً مجانياً ذاتياً — بلا دفع: {email, name} -> مفتاح كامل
+    يظهر مرة واحدة في الرد، مع رصيد الفحوصات المجانية الحالي
+    (200 أثناء عرض الإطلاق، 20 بعده). الحماية من الإساءة: مفتاح واحد
+    لكل بريد إلكتروني (بعد التطبيع: قصّ الفراغات وتصغير الحروف)، وبحد
+    أقصى FREE_KEYS_PER_IP_PER_DAY مفاتيح مجانية يومياً من الشبكة
+    الواحدة. يُحفظ هاش البريد وهاش IP فقط — لا يُحفظ أيٌّ منهما خاماً،
+    ولا يُكشف للعميل أيُّ حدٍّ بعينه: كل تجاوز يرفع FreeKeyLimit برسالة
+    واحدة عامة. كل شيء في معاملة واحدة: أي فشل يلغي إنشاء المفتاح
+    معه فلا يبقى مفتاح يتيم بلا مطالبة."""
+    email_norm = (email or "").strip().lower()
+    if not email_norm or len(email_norm) > 254 or not _EMAIL_RE.match(email_norm):
+        raise InvalidEmail()
+    email_hash = hashlib.sha256(email_norm.encode()).hexdigest()
+    day = datetime.now(timezone.utc).date().isoformat()
+    display_name = (name or "").strip() or email_norm.split("@")[0]
+    key = "sk-gate-" + secrets.token_urlsafe(24)
+    total = new_key_free_scans()
+    with _connect() as conn:
+        if _execute(conn, "SELECT 1 FROM free_key_claims WHERE email_hash = ?",
+                    (email_hash,)).fetchone():
+            raise FreeKeyLimit()
+        row = _execute(
+            conn,
+            "SELECT COUNT(*) AS n FROM free_key_claims "
+            "WHERE ip_hash = ? AND claim_day = ?",
+            (ip_hash, day)).fetchone()
+        if (dict(row)["n"] if row else 0) >= FREE_KEYS_PER_IP_PER_DAY:
+            raise FreeKeyLimit()
+        if _backend() == "pg":
+            cur = _execute(
+                conn,
+                "INSERT INTO api_keys (key_hash, name, created_at, free_scans_total) "
+                "VALUES (?, ?, ?, ?) RETURNING id",
+                (_hash_key(key), display_name, _now(), total))
+            key_id = cur.fetchone()["id"]
+        else:
+            cur = _execute(
+                conn,
+                "INSERT INTO api_keys (key_hash, name, created_at, free_scans_total) "
+                "VALUES (?, ?, ?, ?)",
+                (_hash_key(key), display_name, _now(), total))
+            key_id = cur.lastrowid
+        try:
+            _execute(
+                conn,
+                "INSERT INTO free_key_claims (email_hash, ip_hash, key_id, "
+                "claim_day, created_at) VALUES (?, ?, ?, ?, ?)",
+                (email_hash, ip_hash, key_id, day, _now()))
+        except Exception:
+            # سباق متزامن على البريد نفسه: القيد الفريد يمنع المفتاح الثاني.
+            raise FreeKeyLimit()
+        new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                           (key_id,)).fetchone()
+        info = balance_info(dict(new_row))
+    return {"api_key": key, "key_id": key_id, "name": display_name, **info}
 
 
 def verify_key(key: str) -> dict | None:

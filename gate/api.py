@@ -43,6 +43,8 @@ GET  /attest/badge?token=... -> شارة SVG للتضمين في README (خضر�
   رمادية not verified) — الختم يوثّق فحصاً في لحظة ما، وليس ضماناً مستقبلياً
 POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
   {api_key, tx_hash, ref?} — `ref` رمز شريك إحالة اختياري (عمولة 30%)
+POST /billing/key/free  {email, name?, ref?} -> مفتاح مجاني ذاتي بلا
+  دفع (مفتاح واحد لكل بريد، وبحد أقصى 5 يومياً من الشبكة الواحدة)
 POST /affiliate/create  (X-Admin-Token) {code, name, wallet?} -> شريك + رابط إحالته
 POST /affiliate/bulk  (X-Admin-Token) {affiliates: [{code, name, wallet?}]}
   -> إنشاء جماعي، ذرّي لكل عنصر (created / skipped-duplicate / invalid)
@@ -428,6 +430,19 @@ def greet(name):
 
 <!--EXTRA_TOOLS-->
 
+<h2 data-i18n="freeTitle">احصل على مفتاح مجاني — بلا دفع</h2>
+<p data-i18n="freeText">اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.</p>
+<input id="freeEmail" data-i18n-ph="freeEmailPh" placeholder="بريدك الإلكتروني" style="width:100%;box-sizing:border-box;padding:10px;direction:ltr;text-align:left">
+<input id="freeName" data-i18n-ph="freeNamePh" placeholder="اسمك (اختياري)" style="width:100%;box-sizing:border-box;padding:10px;margin-top:8px">
+<br><br><button id="freeBtn" onclick="freeKey()" data-i18n="freeBtn">احصل على مفتاحي المجاني</button>
+<p id="freeMsg"></p>
+<div id="freeResult" style="display:none">
+<p data-i18n="buyKeyTitle">مفتاحك — احفظه الآن، لن يظهر مجدداً:</p>
+<div class="api-box"><div class="row"><code id="freeKey"></code>
+<button class="copy" onclick="copyText(document.getElementById('freeKey').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
+<p id="freeBalance"></p>
+</div>
+
 <h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
 <p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
 <div id="buySoon" style="display:none"><p data-i18n="buySoon">الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.</p></div>
@@ -579,6 +594,16 @@ const I18N = {
     buyError: 'تعذّر التحقق من الدفع — تأكد من رقم العملية وحاول مجدداً.',
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
+    freeTitle: 'احصل على مفتاح مجاني — بلا دفع',
+    freeText: 'اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.',
+    freeEmailPh: 'بريدك الإلكتروني',
+    freeNamePh: 'اسمك (اختياري)',
+    freeBtn: 'احصل على مفتاحي المجاني',
+    freeNeedEmail: 'اكتب بريدك الإلكتروني أولاً.',
+    freeInvalidEmail: 'البريد الإلكتروني غير صالح — تأكد منه وحاول مجدداً.',
+    freeWorking: 'جارٍ إنشاء مفتاحك المجاني…',
+    freeError: 'تعذّر إنشاء المفتاح — حاول مجدداً.',
+    freeLimit: 'وصلتَ حد المفاتيح المجانية — مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح يومياً من الشبكة الواحدة.',
     refTitle: 'أحِل وأربح 30%',
     refText: 'شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
     refMyLinks: 'روابطي',
@@ -733,6 +758,16 @@ const I18N = {
     buyError: 'Could not verify the payment — check the transaction hash and try again.',
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
+    freeTitle: 'Get a free key — no payment',
+    freeText: 'Enter your email and name and get your key instantly with __FREE_SCANS__ free scans — no card, no payment, no waiting. One free key per email, at most 5 free keys per day from one network.',
+    freeEmailPh: 'Your email',
+    freeNamePh: 'Your name (optional)',
+    freeBtn: 'Get my free key',
+    freeNeedEmail: 'Enter your email first.',
+    freeInvalidEmail: 'That email looks invalid — check it and try again.',
+    freeWorking: 'Creating your free key…',
+    freeError: 'Could not create the key — try again.',
+    freeLimit: 'Free key limit reached — one free key per email, at most 5 free keys per day from one network.',
     refTitle: 'Refer & earn 30%',
     refText: 'Share your own referral link — with a tagged link per channel (YouTube, Facebook…): every link you generate is a new unique link, and for each link you see who came from it, who paid, who is still pending, and the commission due vs paid. You earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
     refMyLinks: 'My links',
@@ -915,6 +950,36 @@ async function buyKey(){
     msg.textContent = '';
     res.style.display = 'block';
   } catch (e) { msg.textContent = I18N[lang].buyError; }
+}
+async function freeKey(){
+  const email = document.getElementById('freeEmail').value.trim();
+  const name = document.getElementById('freeName').value.trim();
+  const msg = document.getElementById('freeMsg');
+  const res = document.getElementById('freeResult');
+  res.style.display = 'none';
+  msg.textContent = '';
+  if (!email) { msg.textContent = I18N[lang].freeNeedEmail; return; }
+  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) { msg.textContent = I18N[lang].freeInvalidEmail; return; }
+  msg.textContent = I18N[lang].freeWorking;
+  try {
+    const r = await fetch('/billing/key/free', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({email: email, name: name || undefined,
+        ref: lsGet('gate-ref') || undefined,
+        link_token: lsGet('gate-link-token') || undefined})});
+    const d = await r.json();
+    if (!r.ok) {
+      if (r.status === 429) { msg.textContent = I18N[lang].freeLimit; return; }
+      const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].freeError;
+      msg.textContent = typeof err === 'string' ? err : I18N[lang].freeError;
+      return;
+    }
+    document.getElementById('freeKey').textContent = d.api_key;
+    document.getElementById('freeBalance').textContent = I18N[lang].buyBalance
+      .replace('{usd}', d.balance_usd).replace('{cents}', d.balance_cents)
+      .replace('{free}', d.free_scans_left);
+    msg.textContent = '';
+    res.style.display = 'block';
+  } catch (e) { msg.textContent = I18N[lang].freeError; }
 }
 const TRY_KEY = 'gate-try-left';
 const TRY_MAX = 5;
@@ -1479,6 +1544,7 @@ def home():
     # صناديق الأدوات الإضافية وقسم الدمج مولّدان من الكتالوج الحي نفسه.
     # بانر عرض الإطلاق يظهر ما دام العرض سارياً فقط، ويُزال بعد انتهائه.
     page = LANDING.replace("__WALLET__", billing.receiving_wallet())
+    page = page.replace("__FREE_SCANS__", str(billing.new_key_free_scans()))
     if not billing._promo_active():
         start = page.find("<!--PROMO_BANNER_START-->")
         end = page.find("<!--PROMO_BANNER_END-->")
@@ -3664,6 +3730,48 @@ def topup(payload: TopupIn):
                 result["credited_cents"],
                 event["commission_cents"] if event else 0, "converted")
     return result
+
+
+class FreeKeyIn(BaseModel):
+    email: str
+    name: str | None = None
+    ref: str | None = None
+    link_token: str | None = None
+
+
+@app.post("/billing/key/free")
+def free_key(payload: FreeKeyIn, request: Request):
+    """مفتاح مجاني ذاتي — بلا دفع وبلا رمز أدمن: أرسل {email, name} واحصل
+    على مفتاحك فوراً مع رصيد الفحوصات المجانية الحالي (200 أثناء عرض
+    الإطلاق، 20 بعده). الحماية: مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح
+    مجانية يومياً من الشبكة الواحدة — والتجاوز يرجع 429 برسالة عامة
+    واحدة لا تكشف أيُّ حدٍّ ضُرب. المفتاح الكامل يظهر مرة واحدة في الرد.
+    رابط الإحالة (إن وُجد) يُسجَّل كحدث key_created فقط — العمولة
+    تُحتسب لاحقاً عند الدفع الفعلي."""
+    try:
+        result = billing.create_free_key(
+            payload.email, payload.name, _try_client_ip_hash(request))
+    except billing.InvalidEmail:
+        raise HTTPException(status_code=400, detail="invalid email address")
+    except billing.FreeKeyLimit:
+        raise HTTPException(
+            status_code=429,
+            detail="free key limit reached — one free key per email, "
+                   "at most 5 free keys per day from one network")
+    if payload.ref or payload.link_token:
+        code, tag, token = _resolve_referral_link(payload.ref,
+                                                 payload.link_token)
+        if code:
+            _record_attribution_safe(code, token, tag, result["key_id"],
+                                     "key_created", 0, 0, "pending")
+    return {"api_key": result["api_key"], "key_id": result["key_id"],
+            "name": result["name"],
+            "balance_cents": result["balance_cents"],
+            "balance_usd": result["balance_usd"],
+            "free_scans_left": result["free_scans_left"],
+            "free_scans_total": result["free_scans_total"],
+            "price_cents": billing.PRICE_PER_SCAN_CENTS,
+            "warning": "Save this key now — it will not be shown again."}
 
 
 class BuyIn(BaseModel):
