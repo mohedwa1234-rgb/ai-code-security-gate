@@ -63,7 +63,7 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -3850,6 +3850,56 @@ def buy_key(payload: BuyIn):
             "free_scans_left": result["free_scans_left"],
             "price_cents": result["price_cents"],
             "warning": "Save this key now — it will not be shown again."}
+
+
+@app.get("/billing/admin/summary")
+def admin_usage_summary(x_admin_token: str | None = Header(default=None)):
+    """ملخص استخدام إجمالي للمالك فقط (X-Admin-Token): أرقام بلا مفاتيح
+    ولا إيميلات ولا قيم سرية — لمراقبة الاستخدام اليومي."""
+    _require_admin(x_admin_token)
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    with billing._connect() as conn:
+        total_keys = billing._execute(
+            conn, "SELECT COUNT(*) AS c FROM api_keys").fetchone()["c"]
+        keys_24h = billing._execute(
+            conn, "SELECT COUNT(*) AS c FROM api_keys WHERE created_at >= ?",
+            (since,)).fetchone()["c"]
+        usage_total = billing._execute(
+            conn, "SELECT COUNT(*) AS c FROM usage_log").fetchone()["c"]
+        last_activity = billing._execute(
+            conn, "SELECT MAX(created_at) AS m FROM usage_log").fetchone()["m"]
+        rows = billing._execute(
+            conn,
+            "SELECT endpoint, COUNT(*) AS calls, "
+            "COALESCE(SUM(charged_cents), 0) AS charged_cents "
+            "FROM usage_log WHERE created_at >= ? "
+            "GROUP BY endpoint ORDER BY calls DESC",
+            (since,)).fetchall()
+        topups = billing._execute(
+            conn,
+            "SELECT COUNT(*) AS c, COALESCE(SUM(amount_cents), 0) AS s "
+            "FROM topups WHERE created_at >= ?",
+            (since,)).fetchone()
+        sums = billing._execute(
+            conn,
+            "SELECT COALESCE(SUM(free_scans_used), 0) AS free_used, "
+            "COALESCE(SUM(balance_cents), 0) AS paid_balance "
+            "FROM api_keys").fetchone()
+    return {
+        "checked_at": billing._now(),
+        "total_keys": total_keys,
+        "keys_last_24h": keys_24h,
+        "usage_total": usage_total,
+        "last_activity_at": last_activity,
+        "usage_last_24h": {
+            "total": sum(r["calls"] for r in rows),
+            "charged_cents": sum(r["charged_cents"] for r in rows),
+            "by_endpoint": [dict(r) for r in rows],
+        },
+        "free_scans_used_total": sums["free_used"],
+        "paid_balance_cents_total": sums["paid_balance"],
+        "topups_last_24h": {"count": topups["c"], "amount_cents": topups["s"]},
+    }
 
 
 # ---- Referrals: برنامج الإحالة — عمولة 30% لمدة 12 شهراً ----

@@ -375,3 +375,36 @@ def test_promo_key_creation_endpoint_reports_200(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["free_scans"] == 200
     assert r.json()["key_id"] > 0
+
+
+def test_admin_summary_requires_token(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-secret")
+    import gate.api as api
+    monkeypatch.setattr(api, "ADMIN_TOKEN", "admin-secret")
+    r = client.get("/billing/admin/summary")
+    assert r.status_code == 401
+    r = client.get("/billing/admin/summary",
+                   headers={"X-Admin-Token": "wrong"})
+    assert r.status_code == 401
+
+
+def test_admin_summary_counts(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-secret")
+    import gate.api as api
+    monkeypatch.setattr(api, "ADMIN_TOKEN", "admin-secret")
+    key, key_id = _make_key("watch")
+    billing.charge(key_id, endpoint="/scan")
+    billing.charge(key_id, endpoint="/scan")
+    billing.charge_tool(key_id, 2, endpoint="tools/prompt-gate")
+    r = client.get("/billing/admin/summary",
+                   headers={"X-Admin-Token": "admin-secret"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total_keys"] == 1
+    assert body["keys_last_24h"] == 1
+    assert body["usage_total"] == 3
+    assert body["usage_last_24h"]["total"] == 3
+    assert body["last_activity_at"]
+    assert body["free_scans_used_total"] == 2
+    assert body["topups_last_24h"] == {"count": 0, "amount_cents": 0}
+    assert "sk-gate-" not in r.text
