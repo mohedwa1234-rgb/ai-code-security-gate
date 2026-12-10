@@ -45,7 +45,14 @@ def client():
 
 
 def _unfunded_key(name="boxes-verify"):
-    key, _ = billing.create_key(name)
+    """A key with no paid balance AND an exhausted free pool, so tool
+    calls 402. (Fresh keys start with free scans that now cover tools
+    too, so the pool must be drained first.)"""
+    key, key_id = billing.create_key(name)
+    row = billing.verify_key(key)
+    for _ in range(row["free_scans_total"]):
+        billing.charge(key_id, endpoint="scan")
+    assert billing.free_left_cents(billing.verify_key(key)) == 0
     return key
 
 
@@ -62,19 +69,21 @@ def test_all_nine_tool_routes_exist():
 
 
 # ---------------------------------------------------------------------------
-# Pillar 2 — tool 402 names the tool and its exact price, never free scans
+# Pillar 2 — tool 402 names the tool and its exact price, and reports the
+# (exhausted) free pool — free scans are spent first on tools too
 # ---------------------------------------------------------------------------
 
 def test_tool_payment_instructions_unit():
-    d = billing.tool_payment_instructions("memory", 2, 0)
+    d = billing.tool_payment_instructions("memory", 2, 0, 0)
     assert d["error"] == "insufficient_balance"
     assert d["tool"] == "memory"
     assert d["price_cents"] == 2
     assert d["price_usd"] == 0.02
     assert d["balance_cents"] == 0
+    assert d["free_cents_left"] == 0
     assert "2¢" in d["message"] and "0¢" in d["message"]
     assert "memory" in d["message"]
-    assert "free" not in json.dumps(d).lower()
+    assert "free credit" in d["message"]
     assert "free_scans_left" not in d
     assert d["pay"]["network"] == "Base"
 
@@ -115,8 +124,10 @@ def test_every_charged_tool_402_names_tool_and_price(client, monkeypatch):
         assert detail["balance_cents"] == 0, tool_id
         assert f"{price}¢" in detail["message"], tool_id
         assert tool_id in detail["message"], tool_id
-        # No "free scans" wording anywhere in the tool 402 body.
-        assert "free" not in json.dumps(detail).lower(), tool_id
+        # The 402 reports the exhausted free pool (free scans are spent
+        # first on tools too) — and never a free-scans count.
+        assert detail["free_cents_left"] == 0, tool_id
+        assert "free credit" in detail["message"], tool_id
         assert "free_scans_left" not in detail, tool_id
 
 

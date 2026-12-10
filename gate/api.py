@@ -116,6 +116,49 @@ app.include_router(dashboard.router)
 # registered before the /mcp mount below so these paths win.
 app.include_router(oauth.router)
 
+
+class _McpWwwAuthenticateMiddleware:
+    """RFC 9728: when the /mcp endpoint answers 401, the response
+    MUST carry a WWW-Authenticate header pointing at the
+    protected-resource metadata. Today the MCP tools enforce auth
+    inside the JSON-RPC layer (no HTTP 401), so this fires rarely —
+    it exists so a future HTTP-level 401 is spec-compliant from day
+    one. Pure ASGI: it only rewrites the response-start headers of
+    401s on /mcp, and never touches the body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" \
+                or not scope.get("path", "").startswith("/mcp"):
+            await self.app(scope, receive, send)
+            return
+
+        async def _send(message):
+            if message["type"] == "http.response.start" \
+                    and message.get("status") == 401:
+                scheme = scope.get("scheme", "https")
+                host = ""
+                for k, v in scope.get("headers", []):
+                    if k == b"host":
+                        host = v.decode("latin-1")
+                        break
+                base = f"{scheme}://{host}" if host else ""
+                headers = list(message.get("headers", []))
+                headers.append((
+                    b"www-authenticate",
+                    f'Bearer resource_metadata="{base}/'
+                    '.well-known/oauth-protected-resource/mcp"'
+                    .encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
+app.add_middleware(_McpWwwAuthenticateMiddleware)
+
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
 
 # أسرار مشتركة ترسلها أسواق الـ API الوكيلة مع كل طلب موكَّل:
@@ -219,6 +262,7 @@ code{word-break:break-all}
 <p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
+<!--PROMO_BANNER_START--><div id="promoBanner" style="background:#f4f4f4;border:2px solid #111;border-radius:10px;padding:14px;margin:16px 0"><b data-i18n="promoBanner">عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.</b></div><!--PROMO_BANNER_END-->
 <h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
 <ol>
 <li data-i18n="how1"><b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.</li>
@@ -423,6 +467,7 @@ const I18N = {
   ar: {
     subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
     policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
+    promoBanner: 'عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.',
     title: 'AI Code Security Gate — بوابة أمان الكود',
     howTitle: 'كيف يعمل النظام؟',
     how1: '<b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أدناه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.',
@@ -445,7 +490,7 @@ const I18N = {
     dashTitle: 'مركز القيادة — لوحة تحكم الإدارة',
     dashText: 'تابع وضعك الأمني لحظة بلحظة: نقاط Gate Score (0–100)، وإحصاءات آخر 30 يوماً، وقائمة العزل المفتوحة، وسلسلة الأدلة. افتحها بمفتاحك: GET /dashboard?key=sk-gate-... — كل مفتاح يرى بياناته هو فقط.',
     toolsTitle: 'مجموعة أدوات الوكلاء — 41 أداة بمفتاحك نفسه',
-    toolsIntro: 'كل أداة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) وتُخصم من رصيد مفتاحك بالسنت — بلا تجارب مجانية على الأدوات، والفحوصات المجانية العشرون خاصة بالفحص فقط. جرّب أي أداة أدناه بمفتاحك مباشرة.',
+    toolsIntro: 'كل أداة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) وتُخصم من فحوصاتك المجانية أولاً (كل فحص مجاني يساوي 5 سنت) ثم من رصيد مفتاحك بالسنت. جرّب أي أداة أدناه بمفتاحك مباشرة.',
     trustTitle: 'الثقة والخصوصية',
     trustText: 'يُفحص كودك في الذاكرة فقط ولا يُحفَظ أبداً؛ ما يُسجَّل هو البصمات (hashes) والنتائج فقط، وتُحفَظ مفاتيح الـ API مجزّأة (hashed)، ولا تُحفَظ محتويات الملفات.',
     founderStory: '[قصة المؤسس — مساحة محجوزة: يكتبها المؤسس]',
@@ -454,7 +499,7 @@ const I18N = {
     toolsKeyHint: 'يُحفظ في متصفحك فقط (localStorage) ولا يُرسل إلا إلى هذا الموقع كترويسة X-API-Key — لا يُسجَّل ولا يُشارك مع أي طرف.',
     toolsTry: 'جرّب الأداة',
     toolsWorking: 'جارٍ تنفيذ الأداة…',
-    toolsNeedKey: 'الصق مفتاحك أولاً في الحقل أعلاه — الأدوات مدفوعة وتتطلب مفتاحاً.',
+    toolsNeedKey: 'الصق مفتاحك أولاً في الحقل أعلاه — الأدوات تتطلب مفتاحاً، وتُخصم من فحوصاتك المجانية أولاً.',
     toolsNoKey: 'المفتاح مفقود أو غير صالح (401) — تأكد من المفتاح وحاول مجدداً.',
     toolsEmpty: 'املأ الحقول المطلوبة أولاً.',
     toolsResultHere: 'النتيجة ستظهر هنا…',
@@ -563,7 +608,7 @@ const I18N = {
     footTools: 'أدوات الوكلاء',
     footGlama: 'مدرجة على Glama',
     scanBoxTitle: 'فحص أمان الكود — 5¢',
-    scanBoxDesc: 'افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت بعد فحوصاتك المجانية العشرين) — نفس الفحص في صندوق التجربة أعلاه، لكن بمفتاحك وبلا حد الخمس فحوصات.',
+    scanBoxDesc: 'افحص ملف كود واحد بمفتاحك (يُخصم 5 سنت بعد فحوصاتك المجانية) — نفس الفحص في صندوق التجربة أعلاه، لكن بمفتاحك وبلا حد الخمس فحوصات.',
     scanBoxPath: 'مسار الملف',
     scanBoxCode: 'الكود',
     fixBoxTitle: 'دورة الإصلاح الآمن — 25¢',
@@ -576,6 +621,7 @@ const I18N = {
   en: {
     subtitle: 'AI-generated code security gate — 5 free trial scans, then buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
     policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
+    promoBanner: 'Launch offer — 200 free scans for every new key until 31 December 2026. The free scans cover scanning, all 41 tools and all 5 pipelines. After that, new keys go back to 20 free scans.',
     title: 'AI Code Security Gate',
     howTitle: 'How does it work?',
     how1: '<b>Try it free:</b> paste code in the trial box below and scan it instantly — 5 free trial scans, then buy a key from the buy section to keep scanning.',
@@ -598,7 +644,7 @@ const I18N = {
     dashTitle: 'Command Center — management dashboard',
     dashText: 'Track your security posture: Gate Score (0–100), last-30-days stats, the open quarantine queue, and the provenance chain. Open the /dashboard page and paste your key — each key sees only its own data.',
     toolsTitle: 'Agent Tools Suite — 41 tools on the same key',
-    toolsIntro: 'Each tool is an independent route (POST /tools/... or POST /api/v1/tools/...) charged from your key balance in cents — no free tries on tools; the 20 free scans are for scanning only. Try any tool below with your key.',
+    toolsIntro: 'Each tool is an independent route (POST /tools/... or POST /api/v1/tools/...) charged from your free scans first (each free scan is worth 5¢), then from your key balance in cents. Try any tool below with your key.',
     trustTitle: 'Trust & privacy',
     trustText: 'Your code is scanned in memory and never stored; only hashes and findings are recorded, API keys are stored hashed, and no file contents are kept.',
     founderStory: '[FOUNDER STORY — PLACEHOLDER: to be written by the founder]',
@@ -607,7 +653,7 @@ const I18N = {
     toolsKeyHint: 'Saved in your browser only (localStorage) and sent only to this site as the X-API-Key header — never logged or shared.',
     toolsTry: 'Try the tool',
     toolsWorking: 'Running the tool…',
-    toolsNeedKey: 'Paste your key in the field above first — tools are paid and require a key.',
+    toolsNeedKey: 'Paste your key in the field above first — tools require a key, and are charged from your free scans first.',
     toolsNoKey: 'Key missing or invalid (401) — check the key and try again.',
     toolsEmpty: 'Fill in the required fields first.',
     toolsResultHere: 'The result will appear here…',
@@ -716,7 +762,7 @@ const I18N = {
     footTools: 'Agent Tools',
     footGlama: 'Listed on Glama',
     scanBoxTitle: 'Code Security Scan — 5¢',
-    scanBoxDesc: 'Scan one code file with your key (5¢ charged after your 20 free scans) — the same scan as the trial box above, but on your key and without the 5-scan limit.',
+    scanBoxDesc: 'Scan one code file with your key (5¢ charged after your free scans) — the same scan as the trial box above, but on your key and without the 5-scan limit.',
     scanBoxPath: 'File path',
     scanBoxCode: 'Code',
     fixBoxTitle: 'Auto-Fix Assurance Cycle — 25¢',
@@ -1431,7 +1477,13 @@ def home():
     # عنوان محفظة الاستلام يُحقن وقت العرض (فارغاً إن لم تُضبط) —
     # قسم الشراء في الصفحة يخفي النموذج ويُظهر ملاحظة «يفتح قريباً» عندها.
     # صناديق الأدوات الإضافية وقسم الدمج مولّدان من الكتالوج الحي نفسه.
+    # بانر عرض الإطلاق يظهر ما دام العرض سارياً فقط، ويُزال بعد انتهائه.
     page = LANDING.replace("__WALLET__", billing.receiving_wallet())
+    if not billing._promo_active():
+        start = page.find("<!--PROMO_BANNER_START-->")
+        end = page.find("<!--PROMO_BANNER_END-->")
+        if start != -1 and end != -1:
+            page = page[:start] + page[end + len("<!--PROMO_BANNER_END-->"):]
     page = page.replace("<!--EXTRA_TOOLS-->",
                         _landing_extra_tools_html())
     page = page.replace("<!--MERGE_SECTION-->", _landing_merge_html())
@@ -1506,20 +1558,95 @@ PRIVACY_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 </body></html>"""
 
 
+TERMS_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terms of Service — AI Code Security Gate</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.7}h1{font-size:26px}h2{font-size:19px;margin-top:28px}</style>
+</head><body>
+<h1>Terms of Service — AI Code Security Gate</h1>
+<p>Last updated: 2026-12-10. Contact: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+
+<h2>1. What the service does</h2>
+<p>AI Code Security Gate scans code (and agent-tool calls) before it merges and returns a PASS / WARN / FAIL verdict, plus agent tools for prompt security, memory, escrow, media provenance, locks, proofs, spend control, shadow discovery and brand guard. A verdict is a point-in-time assessment of the submitted code — it is not a guarantee that the code is safe, and it does not replace human review.</p>
+
+<h2>2. Pricing and payment</h2>
+<ul>
+<li>Scans cost $0.05 each after the key's free scans are used up. Every new key starts with free scans — 200 during the launch promo until 31 December 2026, 20 otherwise; each free scan is worth $0.05 and is spent first on scans, agent tools and pipelines.</li>
+<li>Agent tools and pipelines cost 1¢–13¢ per call, as listed on the site and in the tool catalog. Fix cycles cost 25¢ per file and are always paid — they never consume free scans.</li>
+<li>Payment is in USDC on the Base network, by topping up an API key. Top-ups are verified on-chain and are non-refundable once credited, except where the law requires otherwise.</li>
+<li>If a key runs out of credit, scans and tool calls are refused (HTTP 402) until it is topped up.</li>
+</ul>
+
+<h2>3. Your API key</h2>
+<p>Your API key is your credential. Keep it secret — anyone with it can spend its balance. We store keys only as SHA-256 hashes and cannot recover a lost key; ask for a new one if yours is lost or leaked. You are responsible for all use made with your key.</p>
+
+<h2>4. Acceptable use</h2>
+<p>Use the service to scan code you own or are authorized to scan. Do not use it to attack, probe or harm other people's systems, to evade security controls, or to resell access in a way that misrepresents the service. Keys used for abuse, fraud or automated bulk scanning beyond the published limits may be suspended without notice.</p>
+
+<h2>5. Availability and liability</h2>
+<p>The service is provided "as is", without warranties of any kind. We aim for high availability but do not guarantee uptime — the service runs on free-tier hosting and may sleep when idle. To the fullest extent allowed by law, our liability for any claim is limited to the amount you paid us in the 12 months before the claim.</p>
+
+<h2>6. Changes</h2>
+<p>Prices and these terms may change; the current version is always at this page, and the "Last updated" date above shows when it changed. Continued use after a change means you accept it.</p>
+
+<h2>7. Contact</h2>
+<p>Questions, billing issues or abuse reports: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a>. See also the <a href="/privacy">Privacy Policy</a>.</p>
+
+<hr>
+<h2 dir="rtl" lang="ar">شروط الخدمة — بوابة أمان الكود</h2>
+<p dir="rtl" lang="ar">آخر تحديث: 2026-12-10. للتواصل: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a></p>
+<p dir="rtl" lang="ar"><strong>١. ما الذي تقدمه الخدمة:</strong> تفحص الخدمة الكود (واستدعاءات أدوات الوكلاء) قبل الدمج وتعيد حكم PASS / WARN / FAIL، إضافة إلى أدوات وكلاء لأمن المطالبات والذاكرة والضمان وإثبات الوسائط والأقفال والإثباتات وضبط الإنفاق واكتشاف الظل وحماية العلامة. الحكم تقييم لحظي للكود المُرسل — وليس ضماناً بأن الكود آمن، ولا يغني عن المراجعة البشرية.</p>
+<p dir="rtl" lang="ar"><strong>٢. الأسعار والدفع:</strong> الفحص ٠٫٠٥ دولار بعد أول ٢٠ فحصاً مجانياً لكل مفتاح. أدوات الوكلاء والخطوط ١–١٣ سنتاً لكل استدعاء حسب القائمة، ودورة الإصلاح ٢٥ سنتاً للملف. الدفع بـ USDC على شبكة Base بشحن رصيد المفتاح، ويُتحقق من الدفع على السلسلة، والشحن غير قابل للاسترداد بعد إضافته إلا بما يوجبه القانون. عند نفاد الرصيد تُرفض الفحوصات (HTTP 402) حتى الشحن.</p>
+<p dir="rtl" lang="ar"><strong>٣. مفتاح API الخاص بك:</strong> مفتاحك هو بيانات اعتمادك — حافظ عليه سراً، فمن يملكه يستطيع صرف رصيده. نحفظ المفاتيح كهاش SHA-256 فقط ولا نستطيع استرجاع مفتاح مفقود؛ اطلب مفتاحاً جديداً إذا فُقد أو تسرب. أنت مسؤول عن كل استخدام يتم بمفتاحك.</p>
+<p dir="rtl" lang="ar"><strong>٤. الاستخدام المقبول:</strong> استخدم الخدمة لفحص كود تملكه أو مخوّل بفحصه. لا تستخدمها لمهاجمة أنظمة الآخرين أو فحصها أو الإضرار بها، أو للتحايل على ضوابط الأمان، أو لإعادة بيع الوصول بطريقة تُضلل عن الخدمة. المفاتيح المستخدمة في سوء استخدام أو احتيال أو فحص جماعي آلي يتجاوز الحدود المعلنة قد تُعلَّق دون إشعار.</p>
+<p dir="rtl" lang="ar"><strong>٥. التوفر والمسؤولية:</strong> الخدمة تُقدَّم «كما هي» دون أي ضمانات. نسعى لتوفر عالٍ لكن دون ضمان — الخدمة تعمل على استضافة مجانية وقد تنام عند الخمول. وإلى أقصى حد يسمح به القانون، مسؤوليتنا عن أي مطالبة محدودة بالمبلغ الذي دفعته لنا خلال ١٢ شهراً قبل المطالبة.</p>
+<p dir="rtl" lang="ar"><strong>٦. التغييرات:</strong> الأسعار وهذه الشروط قد تتغير؛ النسخة الحالية دائماً في هذه الصفحة، وتاريخ «آخر تحديث» أعلاه يبين موعد التغيير. استمرار الاستخدام بعد التغيير يعني قبوله.</p>
+<p dir="rtl" lang="ar"><strong>٧. التواصل:</strong> للأسئلة أو مشاكل الفوترة أو الإبلاغ عن سوء استخدام: <a href="mailto:MohEdwa1234@gmail.com">MohEdwa1234@gmail.com</a>. راجع أيضاً <a href="/privacy">سياسة الخصوصية</a>.</p>
+</body></html>"""
+
+
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy():
     """صفحة سياسة الخصوصية — مطلوبة لدليل Claude Connectors."""
     return PRIVACY_HTML
 
 
+@app.get("/terms", response_class=HTMLResponse)
+def terms():
+    """صفحة شروط الخدمة — مطلوبة لدليل إضافات ChatGPT
+    (termsOfServiceURL) ولدليل Claude Connectors."""
+    return TERMS_HTML
+
+
+@app.get("/.well-known/openai-apps-challenge")
+def openai_apps_challenge():
+    """Domain-verification challenge for OpenAI's Plugin Directory.
+
+    OpenAI's Apps/Plugin docs (verified 2026-12-10): the portal
+    issues a verification token when the owner starts domain
+    verification; the token must be served as PLAIN TEXT (no JSON
+    wrapper, no HTML) at
+    ``https://<MCP host>/.well-known/openai-apps-challenge``.
+    The owner pastes the token into the Render env var
+    ``OPENAI_APPS_CHALLENGE_TOKEN`` — it is never committed to the
+    repo. Until it is set, this endpoint 404s (the portal's "Verify
+    Domain" step fails until then, which is expected)."""
+    token = os.environ.get("OPENAI_APPS_CHALLENGE_TOKEN", "").strip()
+    if not token:
+        return JSONResponse(
+            {"detail": "challenge token not configured"},
+            status_code=404)
+    return Response(content=token, media_type="text/plain")
+
+
 @app.post("/scan")
 def scan_code(payload: ScanIn, request: Request,
               x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """فحص فوري — يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية).
-    يُخصم 5 سنت بعد أول 20 فحصاً مجانياً للمفتاح، وعند نفاد الرصيد
-    يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات أسواق الـ API
-    الوكيلة (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم —
-    السوق تحاسبها."""
+    يُخصم 5 سنت من الفحوصات المجانية أولاً ثم من الرصيد، وعند نفاد
+    الاثنين يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات أسواق
+    الـ API الوكيلة (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح
+    وبلا خصم — السوق تحاسبها."""
     via = _marketplace_via(request)
     if via:
         billing_info = {"via": via, "charged_cents": 0,
@@ -1819,7 +1946,7 @@ def scan_batch(payload: BatchIn, request: Request,
 
     key_row = _require_key(x_api_key)
     # تحقق مسبق من الرصيد لكل الدفعة قبل فحص أي ملف
-    free_left = max(0, billing.FREE_SCANS_PER_KEY - key_row["free_scans_used"])
+    free_left = billing.free_scans_left(key_row)
     payable = max(0, len(to_scan) - free_left)
     required = payable * billing.PRICE_PER_SCAN_CENTS
     if key_row["balance_cents"] < required:
@@ -2509,9 +2636,13 @@ def attest_badge(token: str = Query(...)):
 
 
 # ---- Agent Tools Suite: تسع أدوات للوكلاء (gate/tools.py) ----
-# كل أداة تتطلب X-API-Key وتُخصم من رصيد المفتاح مباشرة بالسنت — لا
-# تستهلك الفحوصات المجانية العشرين (تلك خاصة بالفحص فقط). بلا مفتاح
-# أو بمفتاح غير صالح 401؛ وبرصيد غير كافٍ 402 مع تعليمات الدفع بـ USDC.
+# كل أداة تتطلب X-API-Key وتُخصم من الرصيد المجاني أولاً (كل فحص مجاني
+# يساوي 5 سنت — الأدوات وخطوط الأنابيب والدمج كلها تُصرف منه)، ثم من
+# الرصيد المدفوع. بلا مفتاح أو بمفتاح غير صالح 401؛ وبرصيد غير كافٍ 402
+# مع تعليمات الدفع بـ USDC. دورات الإصلاح وحدها مدفوعة دائماً ولا
+# تستهلك المجاني. الاستثناء: طلبات الأسواق الوكيلة (RapidAPI/Zyla، سر
+# مشترك صحيح في الترويسة) تُقبل بلا مفتاح وبلا خصم — السوق تحاسب
+# مشتركها، وتُسجَّل المكالمة في tool_usage بهوية المتصل وبسعر 0¢.
 # الاستثناء: طلبات الأسواق الوكيلة (RapidAPI/Zyla، سر مشترك صحيح في
 # الترويسة) تُقبل بلا مفتاح وبلا خصم — السوق تحاسب مشتركها، وتُسجَّل
 # المكالمة في tool_usage بهوية المتصل وبسعر 0¢. هوية المتصل مشتقة لكل
@@ -2524,16 +2655,18 @@ def attest_badge(token: str = Query(...)):
 # بالمفتاح، بلا معنى خلف مفتاح سوق).
 
 def _charge_tool(key_row: dict, tool_name: str, price_cents: int) -> dict:
-    """اخصم أداة من الرصيد (مدفوعة دائماً — بلا مجاني) وسجّلها في
-    tool_usage. يرفع 402 عند عدم كفاية الرصيد."""
+    """اخصم أداة من الرصيد المجاني أولاً ثم المدفوع (راجع
+    billing.charge_tool)، وسجّلها في tool_usage. يرفع 402 عند عدم
+    كفاية الاثنين معاً."""
     try:
-        info = billing.charge_cents(key_row["id"], price_cents,
-                                    endpoint=f"tools/{tool_name}")
+        info = billing.charge_tool(key_row["id"], price_cents,
+                                   endpoint=f"tools/{tool_name}")
     except billing.InsufficientBalance as e:
-        # رسالة 402 الخاصة بالأدوات — تسمّي الأداة وسعرها، بلا ذكر
-        # للفحوصات المجانية (راجع billing.tool_payment_instructions).
-        detail = billing.tool_payment_instructions(tool_name, price_cents,
-                                                  e.balance_cents)
+        # رسالة 402 الخاصة بالأدوات — تسمّي الأداة وسعرها والرصيدين
+        # (راجع billing.tool_payment_instructions).
+        detail = billing.tool_payment_instructions(
+            tool_name, price_cents, e.balance_cents,
+            billing.free_left_cents(key_row))
         raise HTTPException(status_code=402, detail=detail)
     tools.record_usage(key_row["key_hash"], tool_name, price_cents)
     return info
@@ -2556,10 +2689,10 @@ def _tool_caller(request: Request, x_api_key: str | None):
 
 
 def _charge_tool_call(key_row, key_hash, via, tool_name, price_cents):
-    """فوترة استدعاء أداة واحد. المباشر يُخصم من رصيد المفتاح (402 عند
-    عدم الكفاية) ويُسجَّل في tool_usage؛ الوكيل تُسجَّل مكالمته بـ 0¢
-    ويرجع كتلة فوترة تقول إن السوق هي من تحاسبه — ولا تدّعي أبداً أنه
-    خُصم من رصيد."""
+    """فوترة استدعاء أداة واحد. المباشر يُخصم من الرصيد المجاني أولاً
+    ثم المدفوع (402 عند عدم كفاية الاثنين) ويُسجَّل في tool_usage؛
+    الوكيل تُسجَّل مكالمته بـ 0¢ ويرجع كتلة فوترة تقول إن السوق هي من
+    تحاسبه — ولا تدّعي أبداً أنه خُصم من رصيد."""
     if via:
         tools.record_usage(key_hash, tool_name, 0)
         return {"via": via, "charged_cents": 0,
@@ -2592,8 +2725,11 @@ def list_tools(request: Request):
             "auth": ("X-API-Key required for direct calls; marketplace "
                      "(RapidAPI/Zyla) subscribers are billed by their "
                      "marketplace and need no gate key"),
-            "pricing_note": ("Prices in cents (1¢ = $0.01), charged from the key "
-                             "balance — the 20 free scans do not apply to tools. "
+            "pricing_note": ("Prices in cents (1¢ = $0.01). Every key starts "
+                             "with free scans — 200 during the launch promo "
+                             "until 31 Dec 2026, 20 otherwise; each free scan "
+                             "is worth 5¢ and is spent first on scans, tools "
+                             "and pipelines, before the paid balance. "
                              "Marketplace calls are not charged by the gate. "
                              "Escrow has no per-call fee: its 1% release "
                              "commission IS the price. "
@@ -3055,8 +3191,11 @@ def api_v1_list_tools():
             "auth": ("X-API-Key required for direct calls; marketplace "
                      "(RapidAPI/Zyla) subscribers are billed by their "
                      "marketplace and need no gate key"),
-            "pricing_note": ("Prices in cents (1¢ = $0.01), charged from the key "
-                             "balance — the 20 free scans do not apply to tools. "
+            "pricing_note": ("Prices in cents (1¢ = $0.01). Every key starts "
+                             "with free scans — 200 during the launch promo "
+                             "until 31 Dec 2026, 20 otherwise; each free scan "
+                             "is worth 5¢ and is spent first on scans, tools "
+                             "and pipelines, before the paid balance. "
                              "Pipeline price = sum of its member tools' prices.")}
 
 
@@ -3469,7 +3608,7 @@ def create_api_key(payload: KeyCreateIn,
     key, key_id = billing.create_key(payload.name)
     return {"api_key": key, "key_id": key_id, "name": payload.name,
             "price_cents": billing.PRICE_PER_SCAN_CENTS,
-            "free_scans": billing.FREE_SCANS_PER_KEY,
+            "free_scans": billing.new_key_free_scans(),
             "warning": "Save this key now — it will not be shown again."}
 
 class CreditIn(BaseModel):

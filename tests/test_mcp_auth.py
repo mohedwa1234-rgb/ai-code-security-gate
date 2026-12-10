@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from fastmcp import Client
 
 from gate import billing
+from conftest import drain_free_pool
 from mcp_server import mcp
 
 WALLET = "0x1111111111111111111111111111111111111111"
@@ -44,6 +45,7 @@ def client():
 
 def _funded_key(cents=100):
     key, key_id = billing.create_key("mcp-auth-test")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key
 
@@ -189,24 +191,28 @@ def test_wrong_argument_key_is_invalid():
 
 def test_mcp_402_for_1c_tool_names_tool_and_price():
     key, _ = billing.create_key("mcp-auth-test")  # unfunded: balance 0
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     text = _tool_text(_call_in_memory(
         "prompt_gate", {"text": "hello", "api_key": key}))
     assert "Payment required" in text
     assert "prompt-gate" in text
     assert "1¢" in text
     assert '"price_cents": 1' in text
-    assert "free" not in text.lower()
+    assert "free credit" in text.lower()
+    assert '"free_cents_left": 0' in text
 
 
 def test_mcp_402_for_10c_tool_names_tool_and_price():
     key, _ = billing.create_key("mcp-auth-test")  # unfunded: balance 0
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     text = _tool_text(_call_in_memory(
         "shadow_scan", {"log_text": "hello", "api_key": key}))
     assert "Payment required" in text
     assert "shadow" in text
     assert "10¢" in text
     assert '"price_cents": 10' in text
-    assert "free" not in text.lower()
+    assert "free credit" in text.lower()
+    assert '"free_cents_left": 0' in text
 
 
 def test_mcp_scan_402_keeps_scan_wording():

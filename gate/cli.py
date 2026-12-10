@@ -27,7 +27,7 @@ def main(argv=None):
             key, key_id = billing.create_key(args.name)
             print(f"المفتاح (احفظه الآن — لن يظهر مرة أخرى):\n{key}")
             print(f"key_id={key_id}  السعر: {billing.PRICE_PER_SCAN_CENTS} سنت/فحص، "
-                  f"أول {billing.FREE_SCANS_PER_KEY} فحصاً مجاناً")
+                  f"أول {billing.new_key_free_scans()} فحصاً مجاناً")
             return
         if args.key_cmd == "balance":
             row = billing.verify_key(args.key)
@@ -41,8 +41,9 @@ def main(argv=None):
             return
         if args.key_cmd == "list":
             for r in billing.list_keys():
+                total = r.get("free_scans_total", billing.FREE_SCANS_PER_KEY)
                 print(f"#{r['id']} {r['name']} — رصيد ${r['balance_cents'] / 100:.2f}، "
-                      f"مجاني مستعمل: {r['free_scans_used']}/{billing.FREE_SCANS_PER_KEY} — {r['created_at']}")
+                      f"مجاني مستعمل: {r['free_scans_used']}/{total} — {r['created_at']}")
             return
     if args.cmd == "scan":
         result = scan(args.path, policy_path=args.policy, use_external=not args.no_external)

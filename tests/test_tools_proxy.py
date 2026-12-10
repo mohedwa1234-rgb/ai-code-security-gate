@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, tools
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 RAPIDAPI_SECRET = "test-rapidapi-proxy-secret"
@@ -76,6 +77,7 @@ def _zyla_headers(secret=ZYLA_SECRET):
 
 def _funded_key(cents=100):
     key, key_id = billing.create_key("proxy-test-key")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key
 
@@ -264,6 +266,7 @@ def test_direct_key_401_402_and_success_unchanged(client):
     assert r.status_code == 401
     # unfunded key -> 402 naming the tool and its price
     key, _ = billing.create_key("unfunded")
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"},
                     headers={"X-API-Key": key})

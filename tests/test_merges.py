@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, merges
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 
@@ -38,6 +39,7 @@ def client():
 
 def _funded_key(cents=500):
     key, key_id = billing.create_key("merges-client")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key, key_id
 
@@ -165,6 +167,7 @@ def test_delete_unlinks_only_my_merge(client):
 
 def test_run_merge_402_unfunded_key(client):
     key, _ = billing.create_key("merges-unfunded")
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     merge = _make_merge(client, key)
     r = client.post(f"/api/v1/merges/{merge['id']}/run", json={},
                     headers=_headers(key))

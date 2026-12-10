@@ -1,5 +1,10 @@
 """Billing — الدفع لكل استدعاء بالـ USDC (شبكة Base).
-السعر: 5 سنت للفحص الواحد، وأول 20 فحصاً مجاناً لكل مفتاح.
+السعر: 5 سنت للفحص الواحد. كل مفتاح يبدأ برصيد مجاني: كل فحص مجاني
+يساوي 5 سنت من الرصيد المجاني، ويُصرف أولاً على الفحص والأدوات
+وخطوط الأنابيب، ثم يُخصم من الرصيد المدفوع. عرض الإطلاق: كل مفتاح
+جديد حتى 31 ديسمبر 2026 يحصل على 200 فحص مجاني (10$) بدل 20؛
+بعدها يعود الجديد إلى 20. دورات الإصلاح (25 سنت/ملف) مدفوعة دائماً
+ولا تستهلك المجاني.
 
 التخزين: Postgres عندما يتوفر DATABASE_URL (مثل Neon — مجاني ودائم)،
 وإلا SQLite محلي (billing.db) للتطوير والاختبار. كل SQL مكتوب بصيغة
@@ -33,6 +38,33 @@ from pathlib import Path
 PRICE_PER_SCAN_CENTS = int(os.environ.get("PRICE_PER_SCAN_CENTS", "5"))
 FREE_SCANS_PER_KEY = int(os.environ.get("FREE_SCANS_PER_KEY", "20"))
 MIN_TOPUP_CENTS = int(os.environ.get("MIN_TOPUP_CENTS", "100"))  # $1
+
+# عرض الإطلاق: كل مفتاح جديد حتى نهاية 2026-12-31 (ضمناً، بتوقيت UTC)
+# يحصل على PROMO_FREE_SCANS بدل FREE_SCANS_PER_KEY. المفاتيح الموجودة
+# تحتفظ بقيمتها المسجلة وقت إنشائها؛ الإنهاء/التمديد بتغيير واحد هنا
+# (أو عبر PROMO_FREE_SCANS / PROMO_END_DATE في البيئة).
+PROMO_FREE_SCANS = int(os.environ.get("PROMO_FREE_SCANS", "200"))
+
+
+def _parse_promo_end(raw: str):
+    from datetime import date
+    try:
+        return date.fromisoformat(raw.strip())
+    except (ValueError, AttributeError):
+        return date(2026, 12, 31)
+
+
+PROMO_END = _parse_promo_end(os.environ.get("PROMO_END_DATE", "2026-12-31"))
+
+
+def _promo_active() -> bool:
+    """هل ما زال عرض الإطلاق سارياً (اليوم بتوقيت UTC <= نهاية العرض)؟"""
+    return datetime.now(timezone.utc).date() <= PROMO_END
+
+
+def new_key_free_scans() -> int:
+    """عدد الفحوصات المجانية لمفتاح جديد يُنشأ الآن."""
+    return PROMO_FREE_SCANS if _promo_active() else FREE_SCANS_PER_KEY
 
 BASE_RPC_URL = os.environ.get("BASE_RPC_URL", "https://mainnet.base.org")
 BASE_CHAIN_ID = 8453
@@ -73,7 +105,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
     balance_cents INTEGER NOT NULL DEFAULT 0,
-    free_scans_used INTEGER NOT NULL DEFAULT 0
+    free_scans_used INTEGER NOT NULL DEFAULT 0,
+    free_scans_total INTEGER NOT NULL DEFAULT 20,
+    free_cents_used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage_log (
     id INTEGER PRIMARY KEY,
@@ -104,11 +138,37 @@ def _connect():
             for stmt in statements:
                 cur.execute(stmt)
         conn.commit()
+        _migrate_pg(conn)
         return conn
     conn = sqlite3.connect(_db_path())
     conn.row_factory = sqlite3.Row
     conn.executescript(_SQLITE_DDL)
+    _migrate_sqlite(conn)
     return conn
+
+
+def _migrate_sqlite(conn):
+    """أضف عمودي العرض لقاعدة موجودة (CREATE TABLE IF NOT EXISTS لا
+    يضيف أعمدة لجدول قائم). القيم الافتراضية تحفظ سلوك المفاتيح
+    القديمة: مجموع مجاني 20، ولا سنتات مجانية مستهلكة بعد."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(api_keys)")}
+    if "free_scans_total" not in cols:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN "
+                     "free_scans_total INTEGER NOT NULL DEFAULT 20")
+    if "free_cents_used" not in cols:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN "
+                     "free_cents_used INTEGER NOT NULL DEFAULT 0")
+    conn.commit()
+
+
+def _migrate_pg(conn):
+    """نفس ترحيل SQLite لقاعدة Postgres (Neon)."""
+    with conn.cursor() as cur:
+        cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS "
+                    "free_scans_total INTEGER NOT NULL DEFAULT 20")
+        cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS "
+                    "free_cents_used INTEGER NOT NULL DEFAULT 0")
+    conn.commit()
 
 
 def _execute(conn, sql, params=()):
@@ -124,21 +184,25 @@ def _hash_key(key: str) -> str:
 
 def create_key(name: str) -> tuple[str, int]:
     """أنشئ مفتاحاً جديداً — يرجع (المفتاح الكامل، المعرّف). المفتاح الكامل
-    يظهر مرة واحدة فقط هنا؛ في القاعدة يُحفظ مجزّأً."""
+    يظهر مرة واحدة فقط هنا؛ في القاعدة يُحفظ مجزّأً. مجموع الفحوصات
+    المجانية يُسجَّل وقت الإنشاء (200 أثناء عرض الإطلاق، 20 بعده) فلا
+    يتغير لاحقاً بتغيير العرض."""
     key = "sk-gate-" + secrets.token_urlsafe(24)
+    total = new_key_free_scans()
     with _connect() as conn:
         if _backend() == "pg":
             cur = _execute(
                 conn,
-                "INSERT INTO api_keys (key_hash, name, created_at) "
-                "VALUES (?, ?, ?) RETURNING id",
-                (_hash_key(key), name, _now()))
+                "INSERT INTO api_keys (key_hash, name, created_at, free_scans_total) "
+                "VALUES (?, ?, ?, ?) RETURNING id",
+                (_hash_key(key), name, _now(), total))
             key_id = cur.fetchone()["id"]
         else:
             cur = _execute(
                 conn,
-                "INSERT INTO api_keys (key_hash, name, created_at) VALUES (?, ?, ?)",
-                (_hash_key(key), name, _now()))
+                "INSERT INTO api_keys (key_hash, name, created_at, free_scans_total) "
+                "VALUES (?, ?, ?, ?)",
+                (_hash_key(key), name, _now(), total))
             key_id = cur.lastrowid
         return key, key_id
 
@@ -157,7 +221,8 @@ def list_keys() -> list[dict]:
     with _connect() as conn:
         rows = _execute(
             conn,
-            "SELECT id, name, created_at, balance_cents, free_scans_used "
+            "SELECT id, name, created_at, balance_cents, free_scans_used, "
+            "free_scans_total, free_cents_used "
             "FROM api_keys ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
@@ -171,11 +236,37 @@ def get_key_by_id(key_id: int) -> dict | None:
         return dict(row) if row else None
 
 
+def free_pool_cents(key_row: dict) -> int:
+    """قيمة الرصيد المجاني الكلية بالسنت: كل فحص مجاني يساوي سعر فحص."""
+    total = key_row.get("free_scans_total") or FREE_SCANS_PER_KEY
+    return total * PRICE_PER_SCAN_CENTS
+
+
+def free_used_cents(key_row: dict) -> int:
+    """ما استُهلك من الرصيد المجاني بالسنت: فحوصات (كل واحد بسعر فحص)
+    + سنتات أدوات/خطوط أنابيب."""
+    return (key_row.get("free_scans_used", 0) * PRICE_PER_SCAN_CENTS
+            + key_row.get("free_cents_used", 0))
+
+
+def free_left_cents(key_row: dict) -> int:
+    """ما بقي من الرصيد المجاني بالسنت."""
+    return max(0, free_pool_cents(key_row) - free_used_cents(key_row))
+
+
+def free_scans_left(key_row: dict) -> int:
+    """الفحوصات المجانية المتبقية (بالتقريب لأسفل — سنتات الأدوات
+    المتبقية دون سعر فحص كامل لا تصنع فحصاً)."""
+    return free_left_cents(key_row) // PRICE_PER_SCAN_CENTS
+
+
 def balance_info(key_row: dict) -> dict:
     return {
         "balance_cents": key_row["balance_cents"],
         "balance_usd": key_row["balance_cents"] / 100,
-        "free_scans_left": max(0, FREE_SCANS_PER_KEY - key_row["free_scans_used"]),
+        "free_scans_left": free_scans_left(key_row),
+        "free_scans_total": key_row.get("free_scans_total") or FREE_SCANS_PER_KEY,
+        "free_cents_left": free_left_cents(key_row),
         "price_cents": PRICE_PER_SCAN_CENTS,
     }
 
@@ -193,15 +284,15 @@ def credit(key_id: int, cents: int) -> dict:
 
 
 def charge(key_id: int, endpoint: str = "scan") -> dict:
-    """اخصم فحصاً واحداً: مجاني أولاً، ثم من الرصيد. يرفع
-    InsufficientBalance عند نفاد المجاني والرصيد."""
+    """اخصم فحصاً واحداً (5 سنت): من الرصيد المجاني أولاً، ثم من الرصيد
+    المدفوع. يرفع InsufficientBalance عند نفاد المجاني والرصيد."""
     with _connect() as conn:
         row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
                        (key_id,)).fetchone()
         if row is None:
             raise InvalidKey()
         row = dict(row)
-        if row["free_scans_used"] < FREE_SCANS_PER_KEY:
+        if free_left_cents(row) >= PRICE_PER_SCAN_CENTS:
             _execute(conn, "UPDATE api_keys SET free_scans_used = free_scans_used + 1 "
                            "WHERE id = ?", (key_id,))
             charged = 0
@@ -211,8 +302,40 @@ def charge(key_id: int, endpoint: str = "scan") -> dict:
             charged = PRICE_PER_SCAN_CENTS
         else:
             raise InsufficientBalance(
-                row["balance_cents"],
-                max(0, FREE_SCANS_PER_KEY - row["free_scans_used"]))
+                row["balance_cents"], free_scans_left(row))
+        _execute(conn, "INSERT INTO usage_log (key_id, endpoint, charged_cents, created_at) "
+                       "VALUES (?, ?, ?, ?)", (key_id, endpoint, charged, _now()))
+        new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                           (key_id,)).fetchone()
+        info = balance_info(dict(new_row))
+        info["charged_cents"] = charged
+        return info
+
+
+def charge_tool(key_id: int, cents: int, endpoint: str = "tool") -> dict:
+    """اخصم استدعاء أداة أو خط أنابيب بسعره بالسنت: من الرصيد المجاني
+    أولاً (كل فحص مجاني يساوي 5 سنت)، ثم من الرصيد المدفوع. الشرط
+    كلٌّ أو لا شيء: إن لم يكفِ المجاني وحده لتغطية السعر كاملاً،
+    يُخصم من الرصيد المدفوع (لا يُقسَّم الاستدعاء بينهما). يرفع
+    InsufficientBalance عند عدم كفاية الاثنين معاً. دورات الإصلاح
+    لا تمر من هنا أبداً — هي مدفوعة دائماً عبر charge_cents."""
+    with _connect() as conn:
+        row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                       (key_id,)).fetchone()
+        if row is None:
+            raise InvalidKey()
+        row = dict(row)
+        if free_left_cents(row) >= cents:
+            _execute(conn, "UPDATE api_keys SET free_cents_used = free_cents_used + ? "
+                           "WHERE id = ?", (cents, key_id))
+            charged = 0
+        elif row["balance_cents"] >= cents:
+            _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents - ? "
+                           "WHERE id = ?", (cents, key_id))
+            charged = cents
+        else:
+            raise InsufficientBalance(
+                row["balance_cents"], free_scans_left(row))
         _execute(conn, "INSERT INTO usage_log (key_id, endpoint, charged_cents, created_at) "
                        "VALUES (?, ?, ?, ?)", (key_id, endpoint, charged, _now()))
         new_row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
@@ -223,9 +346,11 @@ def charge(key_id: int, endpoint: str = "scan") -> dict:
 
 
 def charge_cents(key_id: int, cents: int, endpoint: str = "fix") -> dict:
-    """اخصم مبلغاً محدداً بالسنت من الرصيد (لدورة أمان مكتملة مثلاً:
-    25 سنت لكل ملف أكمل الدورة فعلاً). لا يستهلك الفحوصات المجانية —
-    الدورة مدفوعة دائماً. يرفع InsufficientBalance عند عدم كفاية الرصيد."""
+    """اخصم مبلغاً محدداً بالسنت من الرصيد المدفوع فقط (لدورة أمان
+    مكتملة مثلاً: 25 سنت لكل ملف أكمل الدورة فعلاً). لا يستهلك الرصيد
+    المجاني أبداً — الدورة مدفوعة دائماً، حتى أثناء عرض الإطلاق (العرض
+    يغطي الفحص والأدوات وخطوط الأنابيب فقط). يرفع InsufficientBalance
+    عند عدم كفاية الرصيد."""
     with _connect() as conn:
         row = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
                        (key_id,)).fetchone()
@@ -234,8 +359,7 @@ def charge_cents(key_id: int, cents: int, endpoint: str = "fix") -> dict:
         row = dict(row)
         if row["balance_cents"] < cents:
             raise InsufficientBalance(
-                row["balance_cents"],
-                max(0, FREE_SCANS_PER_KEY - row["free_scans_used"]))
+                row["balance_cents"], free_scans_left(row))
         _execute(conn, "UPDATE api_keys SET balance_cents = balance_cents - ? "
                        "WHERE id = ?", (cents, key_id))
         _execute(conn, "INSERT INTO usage_log (key_id, endpoint, charged_cents, created_at) "
@@ -271,8 +395,7 @@ def _pay_block() -> dict:
 
 
 def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> dict:
-    # رسالة 402 الخاصة بالفحص — صياغتها ثابتة ولا تتغير (الفحوصات
-    # المجانية تنطبق على الفحص فقط).
+    # رسالة 402 الخاصة بالفحص — صياغتها ثابتة ولا تتغير.
     return {
         "error": "insufficient_balance",
         "message": "No free scans left and balance is too low — top up USDC to continue.",
@@ -285,18 +408,21 @@ def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> di
 
 
 def tool_payment_instructions(tool_name: str, price_cents: int,
-                              balance_cents: int = 0) -> dict:
+                              balance_cents: int = 0,
+                              free_cents_left: int = 0) -> dict:
     """رسالة 402 الخاصة بالأدوات: تسمّي الأداة وسعرها بالسنت ورصيد
-    المفتاح — بلا أي ذكر للفحوصات المجانية (تلك خاصة بالفحص فقط
-    ولا تنطبق على الأدوات أبداً)."""
+    المفتاح المدفوع وما بقي من رصيده المجاني (الفحوصات المجانية
+    تُصرف أولاً على الأدوات أيضاً — كل فحص مجاني يساوي 5 سنت)."""
     return {
         "error": "insufficient_balance",
         "tool": tool_name,
         "message": (f"This tool ({tool_name}) costs {price_cents}¢ — your "
-                    f"balance is {balance_cents}¢. Top up USDC to continue."),
+                    f"balance is {balance_cents}¢ and your free credit left "
+                    f"is {free_cents_left}¢. Top up USDC to continue."),
         "price_cents": price_cents,
         "price_usd": price_cents / 100,
         "balance_cents": balance_cents,
+        "free_cents_left": free_cents_left,
         "pay": _pay_block(),
     }
 

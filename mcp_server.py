@@ -245,16 +245,18 @@ def _mcp_require_key(api_key: str | None):
 
 
 def _mcp_charge_tool(row: dict, tool_name: str, cents: int):
-    """اخصم أداة من الرصيد وسجّلها — يرجع (info, None) أو (None, رسالة 402).
-    رسالة 402 هنا بصياغة الأدوات نفسها (تسمّي الأداة وسعرها، بلا ذكر
-    للفحوصات المجانية) — مثل REST تماماً، لا بصياغة الفحص."""
+    """اخصم أداة من الرصيد المجاني أولاً ثم المدفوع وسجّلها — يرجع
+    (info, None) أو (None, رسالة 402). رسالة 402 هنا بصياغة الأدوات
+    نفسها (تسمّي الأداة وسعرها والرصيدين) — مثل REST تماماً، لا
+    بصياغة الفحص."""
     try:
-        info = billing.charge_cents(row["id"], cents,
-                                    endpoint=f"tools/{tool_name}")
+        info = billing.charge_tool(row["id"], cents,
+                                   endpoint=f"tools/{tool_name}")
     except billing.InsufficientBalance as e:
         return None, ("💳 Payment required (HTTP 402).\n" + json.dumps(
-            billing.tool_payment_instructions(tool_name, cents,
-                                              e.balance_cents),
+            billing.tool_payment_instructions(
+                tool_name, cents, e.balance_cents,
+                billing.free_left_cents(row)),
             ensure_ascii=False, indent=2))
     tools.record_usage(row["key_hash"], tool_name, cents)
     return info, None

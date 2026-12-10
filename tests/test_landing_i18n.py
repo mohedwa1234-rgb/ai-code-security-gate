@@ -152,3 +152,23 @@ def test_every_v1_param_description_has_arabic():
             if param["description"] not in catalog_i18n.PARAM_DESCRIPTION_AR:
                 missing.append((spec["id"], param["name"]))
     assert not missing, missing
+
+
+# ---- launch promo banner (200 free scans until 31 Dec 2026) ----
+
+def test_promo_banner_shown_when_promo_on(client, monkeypatch):
+    from datetime import date
+    from gate import billing
+    monkeypatch.setattr(billing, "PROMO_END", date(2027, 6, 30))
+    html = _home(client)
+    assert 'id="promoBanner"' in html
+    assert "200" in html and "31 ديسمبر 2026" in html
+    assert "Launch offer" in html  # English string lives in the I18N dict
+    assert "200 free scans" in html
+
+
+def test_promo_banner_hidden_when_promo_off(client):
+    # conftest turns the promo off for every test by default: the banner
+    # div is stripped (the promoBanner strings stay in the I18N dict).
+    html = _home(client)
+    assert 'id="promoBanner"' not in html

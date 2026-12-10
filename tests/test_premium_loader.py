@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 import mcp_server as mcp_module
 from gate import api as api_module
 from gate import billing, store, suite_common
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 FAKE_ID = "fake-premium"
@@ -134,6 +135,7 @@ def _make_key(name="premium-test"):
 
 def _funded_key(cents=500):
     key, key_id = _make_key()
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key, key_id
 
@@ -223,6 +225,7 @@ def test_fake_premium_metered_like_public_tools(fake_premium_pkg, client):
     r = client.post("/api/v1/tools/fake-premium", json={"note": "hi"})
     assert r.status_code == 401
     key, _ = _make_key()  # balance 0
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/api/v1/tools/fake-premium", json={"note": "hi"},
                     headers=_headers(key))
     assert r.status_code == 402

@@ -484,7 +484,7 @@ def render_admin_page(admin_token: str, notice: str = "") -> str:
             f'<tr><td class="mono">{esc(str(k["id"]))}</td>'
             f'<td>{esc(str(k["name"]))}</td>'
             f'<td>{esc(str(k["balance_cents"]))} سنت</td>'
-            f'<td>{esc(str(k["free_scans_used"]))} / 20</td>'
+            f'<td>{esc(str(k["free_scans_used"]))} / {esc(str(k.get("free_scans_total", 20)))}</td>'
             f'<td class="muted">{esc(str(k["created_at"])[:16])}</td></tr>'
             for k in keys)
         table = ("<table><tr><th>المعرّف</th><th>الاسم</th><th>الرصيد</th>"

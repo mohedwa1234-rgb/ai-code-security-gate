@@ -25,6 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, oauth
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 HUBSPOT_CB = "https://oauth-redirect.hubspot.com/callback/mcp_server"
@@ -53,6 +54,7 @@ def client():
 
 def _funded_key(cents=100):
     key, key_id = billing.create_key("oauth-test")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key, key_id
 
@@ -433,7 +435,10 @@ class _McpHttp:
 
 
 def test_bearer_token_scans_over_mcp_and_charges_key(client):
-    key, key_id = _funded_key()
+    # Key with its free pool INTACT (no drain): the scan must consume
+    # one free scan.
+    key, key_id = billing.create_key("oauth-test")
+    billing.credit(key_id, 100)
     tok = _full_flow(client, key)
     before = billing.verify_key(key)
     text = _McpHttp(client).initialize().call_tool(

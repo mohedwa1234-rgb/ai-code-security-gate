@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, mcp_firewall
+from conftest import drain_free_pool
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +32,7 @@ def _make_key(name="client"):
 
 def _funded_key(cents=100):
     key, key_id = billing.create_key("funded")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key
 
@@ -238,6 +240,7 @@ def test_endpoint_inspect_requires_key(client):
 
 def test_endpoint_inspect_402_unfunded(client):
     key = _make_key()
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/mcp/firewall/inspect", json={"message": CLEAN_CALL},
                     headers={"X-API-Key": key})
     assert r.status_code == 402

@@ -12,6 +12,7 @@ import pytest
 from fastmcp import Client
 
 from gate import billing
+from conftest import drain_free_pool
 from mcp_server import mcp
 
 NEW_TOOL_NAMES = [
@@ -90,6 +91,7 @@ def test_new_tool_annotations_are_not_read_only_nor_open_world():
 
 def test_mcp_delegation_chain_charges_and_returns_std_output():
     key, key_id = billing.create_key("suite2-mcp")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, 100)
 
     async def run():
@@ -109,6 +111,7 @@ def test_mcp_delegation_chain_charges_and_returns_std_output():
 
 def test_mcp_pipeline_zero_trust_charges_once():
     key, key_id = billing.create_key("suite2-mcp-pipe")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, 100)
 
     async def run():

@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, tools
+from conftest import drain_free_pool
 from gate.tools import GENESIS_PREV_HASH
 
 WALLET = "0x1111111111111111111111111111111111111111"
@@ -79,6 +80,7 @@ def _usage_for(marker, tool):
 
 def _funded_key(cents=100):
     key, key_id = billing.create_key("identity-test-key")
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key
 
@@ -307,13 +309,15 @@ def test_direct_key_behavior_unchanged(client):
     assert r.status_code == 401
     # unfunded key -> 402 naming the tool and its price
     key, _ = billing.create_key("unfunded-identity")
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"},
                     headers={"X-API-Key": key})
     assert r.status_code == 402
     assert r.json()["detail"]["tool"] == "memory"
     assert r.json()["detail"]["price_cents"] == 2
-    assert "free" not in str(r.json()["detail"]).lower()
+    assert "free credit" in str(r.json()["detail"]).lower()
+    assert r.json()["detail"]["free_cents_left"] == 0
     # funded key -> success, 2¢ deducted, usage under the key's own hash
     key = _funded_key(100)
     before = billing.verify_key(key)["balance_cents"]

@@ -1046,8 +1046,8 @@ STORE_CONTENT = {
             "قائمة النتائج.",
         ],
         "mcp": ["scan_code"],
-        "price_line": "5 سنت (0.05 USDC) لكل ملف — أول 20 فحصاً مجاناً لكل "
-                      "مفتاح.",
+        "price_line": "5 سنت (0.05 USDC) لكل ملف — كل مفتاح جديد يحصل على "
+                      "200 فحص مجاني حتى 31 ديسمبر 2026 (20 بعدها).",
         "problem_en": "AI-generated code merged without a scan — an exposed "
                       "secret, an injection, or an eval could reach "
                       "production.",
@@ -1215,9 +1215,9 @@ STORE_UI = {
         "title": "🛠️ متجر أدوات الوكلاء",
         "subtitle": "41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — "
                     "كل أداة مسار مستقل (POST /tools/... أو "
-                    "POST /api/v1/tools/...) وتُخصم من رصيد مفتاحك بالسنت. "
-                    "الفحوصات المجانية العشرون خاصة بالفحص فقط ولا تنطبق "
-                    "على الأدوات. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
+                    "POST /api/v1/tools/...) وتُخصم من فحوصاتك المجانية أولاً "
+                    "(كل فحص مجاني يساوي 5 سنت) ثم من رصيد مفتاحك بالسنت. "
+                    "طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
                     "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق "
                     "تحاسب مشتركها.",
         "pipelinesTitle": "خطوط الأنابيب — 5 مسارات جاهزة",
@@ -1258,9 +1258,9 @@ STORE_UI = {
         "title": "🛠️ Agent Tools Store",
         "subtitle": "41 agent tools on the same gate + 5 ready-made pipelines "
                     "— each tool is an independent route (POST /tools/... or "
-                    "POST /api/v1/tools/...) charged from your key balance in "
-                    "cents. The 20 free checks are for scanning only and do "
-                    "not apply to tools. Marketplace requests (RapidAPI/Zyla) "
+                    "POST /api/v1/tools/...) charged from your free scans "
+                    "first (each free scan is worth 5¢), then from your key "
+                    "balance in cents. Marketplace requests (RapidAPI/Zyla) "
                     "are accepted with the marketplace's shared secret and no "
                     "charge from the gate — the marketplace bills its "
                     "subscriber.",
@@ -1413,7 +1413,7 @@ html[dir="ltr"] .modal-box .close{left:auto;right:10px}
 #pdfPrintArea{display:none}
 @media print{body *{visibility:hidden!important}#pdfPrintArea{display:block!important;visibility:visible!important;position:absolute;top:0;left:0;width:100%}#pdfPrintArea *{visibility:visible!important}}</style></head><body>
 <div class="top"><h1 data-i18n="title">🛠️ متجر أدوات الوكلاء</h1><span><button class="lang" id="storeLangBtn" onclick="toggleStoreLang()">English 🌐</button> <a href="/" data-i18n="homeLink">← الصفحة الرئيسية</a></span></div>
-<p data-i18n="subtitle">41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — كل أداة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) وتُخصم من رصيد مفتاحك بالسنت. الفحوصات المجانية العشرون خاصة بالفحص فقط ولا تنطبق على الأدوات. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p>
+<p data-i18n="subtitle">41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — كل أداة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) وتُخصم من فحوصاتك المجانية أولاً (كل فحص مجاني يساوي 5 سنت) ثم من رصيد مفتاحك بالسنت. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p>
 <div class="keybox">
 <label for="storeKey" data-i18n="keyLabel">مفتاحك (X-API-Key) — يُستخدم في صناديق التجربة وكود تثبيت MCP</label>
 <input id="storeKey" type="password" placeholder="sk-gate-…" oninput="saveStoreKey()">

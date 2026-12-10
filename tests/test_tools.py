@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gate import billing, tools
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 
@@ -33,6 +34,7 @@ def _make_key(name="tools-client"):
 
 def _funded_key(cents=100):
     key, key_id = _make_key()
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key, key_id
 
@@ -296,7 +298,8 @@ def test_prompt_gate_requires_key(client):
 
 
 def test_prompt_gate_402_unfunded_key(client):
-    key, _ = _make_key()  # balance 0 — tools never use free scans
+    key, _ = _make_key()
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers={"X-API-Key": key})
     assert r.status_code == 402

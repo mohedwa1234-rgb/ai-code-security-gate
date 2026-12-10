@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from gate import api as api_module
 from gate import billing, suite_common
+from conftest import drain_free_pool
 
 WALLET = "0x1111111111111111111111111111111111111111"
 
@@ -41,6 +42,7 @@ def _make_key(name="v1-client"):
 
 def _funded_key(cents=500):
     key, key_id = _make_key()
+    drain_free_pool(key)  # free scans now cover tools too
     billing.credit(key_id, cents)
     return key, key_id
 
@@ -60,7 +62,8 @@ def test_v1_tool_requires_key(client):
 
 
 def test_v1_tool_402_unfunded_key(client):
-    key, _ = _make_key()  # balance 0 — tools never use free scans
+    key, _ = _make_key()
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/api/v1/tools/delegation-chain",
                     json={"chain": ["a", "b"], "action": "read"},
                     headers=_headers(key))
@@ -76,6 +79,7 @@ def test_v1_pipeline_requires_key(client):
 
 def test_v1_pipeline_402_unfunded_key(client):
     key, _ = _make_key()
+    drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/api/v1/pipelines/pipeline-zero-trust",
                     json={"chain": ["a"], "action": "read",
                           "agent_id": "a1", "claims": {"role": "dev"},
@@ -235,7 +239,8 @@ def test_v1_list_tools(client):
     assert len(body["pipelines"]) == 5
     assert body["currency"] == "USDC on Base"
     assert "Pipeline price = sum" in body["pricing_note"]
-    assert "20 free scans do not apply to tools" in body["pricing_note"]
+    assert "free scans" in body["pricing_note"]
+    assert "spent first on scans, tools and pipelines" in body["pricing_note"]
 
 
 def test_v1_list_pipelines(client):
@@ -307,3 +312,21 @@ def test_scan_try_cap_still_20_per_day(client):
                     json={"files": [{"path": "app.py", "content": "x = 1"}]},
                     headers={"X-Forwarded-For": ip})
     assert r.status_code == 429
+
+
+# ---------------------------------------------------------------------------
+# Launch promo: fresh keys spend free scans on tools first (API level)
+# ---------------------------------------------------------------------------
+
+def test_v1_tool_uses_free_pool_first(client, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(billing, "PROMO_END", date(2027, 6, 30))
+    monkeypatch.setattr(billing, "PROMO_FREE_SCANS", 200)
+    key, _ = _make_key()  # 200 free scans, zero paid balance
+    r = client.post("/api/v1/tools/delegation-chain",
+                    json={"chain": ["a", "b"], "action": "read"},
+                    headers=_headers(key))
+    assert r.status_code == 200
+    assert r.json()["billing"]["charged_cents"] == 0
+    assert r.json()["billing"]["free_cents_left"] == 1000 - 3
+    assert billing.verify_key(key)["balance_cents"] == 0

@@ -261,3 +261,117 @@ def test_billing_topup_endpoint(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["credited_cents"] == 100
     assert r.json()["balance_cents"] == 100
+
+
+# ---- launch promo: 200 free scans per new key until 31 Dec 2026 ----
+# (conftest turns the promo OFF for every other test; these tests turn it
+# back on explicitly.)
+
+def _promo_on(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(billing, "PROMO_END", date(2027, 6, 30))
+    monkeypatch.setattr(billing, "PROMO_FREE_SCANS", 200)
+
+
+def test_promo_new_key_gets_200_free_scans(monkeypatch):
+    _promo_on(monkeypatch)
+    key, key_id = _make_key()
+    info = billing.balance_info(billing.verify_key(key))
+    assert info["free_scans_total"] == 200
+    assert info["free_scans_left"] == 200
+    assert info["free_cents_left"] == 1000  # 200 x 5c
+    assert billing.new_key_free_scans() == 200
+
+
+def test_promo_off_after_end_date(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(billing, "PROMO_END", date(2020, 1, 1))
+    key, key_id = _make_key()
+    info = billing.balance_info(billing.verify_key(key))
+    assert info["free_scans_total"] == billing.FREE_SCANS_PER_KEY == 20
+    assert info["free_scans_left"] == 20
+
+
+def test_promo_existing_keys_keep_their_total(monkeypatch):
+    # Key created while the promo is off keeps 20 even after it turns on.
+    key, key_id = _make_key()
+    assert billing.verify_key(key)["free_scans_total"] == 20
+    _promo_on(monkeypatch)
+    assert billing.verify_key(key)["free_scans_total"] == 20
+    assert billing.balance_info(billing.verify_key(key))["free_scans_left"] == 20
+
+
+def test_promo_tools_and_pipelines_draw_from_free_pool(monkeypatch):
+    _promo_on(monkeypatch)
+    key, key_id = _make_key()
+    # 2c tool (e.g. memory) — free, pool drops by 2c
+    info = billing.charge_tool(key_id, 2, endpoint="tools/memory")
+    assert info["charged_cents"] == 0
+    assert info["free_cents_left"] == 998
+    assert info["free_scans_left"] == 199  # floor(998 / 5)
+    # 13c pipeline (red-team) — free, pool drops by 13c
+    info = billing.charge_tool(key_id, 13, endpoint="pipelines/pipeline-red-team")
+    assert info["charged_cents"] == 0
+    assert info["free_cents_left"] == 985
+    # a scan (5c) shares the same pool
+    info = billing.charge(key_id, endpoint="scan")
+    assert info["charged_cents"] == 0
+    assert info["free_cents_left"] == 980
+    assert info["free_scans_left"] == 196
+
+
+def test_promo_free_pool_exhausted_then_paid_then_402(monkeypatch):
+    _promo_on(monkeypatch)
+    key, key_id = _make_key()
+    # Drain the whole 1000c pool with 2c tool calls (500 calls).
+    for _ in range(500):
+        info = billing.charge_tool(key_id, 2, endpoint="tools/memory")
+        assert info["charged_cents"] == 0
+    row = billing.verify_key(key)
+    assert billing.free_left_cents(row) == 0
+    assert billing.free_scans_left(row) == 0
+    with pytest.raises(billing.InsufficientBalance) as exc:
+        billing.charge_tool(key_id, 2, endpoint="tools/memory")
+    assert exc.value.balance_cents == 0
+    # Top up $1 -> tool charges from the paid balance now.
+    billing.credit(key_id, 100)
+    info = billing.charge_tool(key_id, 2, endpoint="tools/memory")
+    assert info["charged_cents"] == 2
+    assert info["balance_cents"] == 98
+
+
+def test_promo_tool_needing_more_than_pool_left_uses_balance(monkeypatch):
+    _promo_on(monkeypatch)
+    key, key_id = _make_key()
+    # Leave exactly 3c in the pool, then a 5c tool must come from balance.
+    billing.charge_tool(key_id, 997, endpoint="tools/shadow")
+    row = billing.verify_key(key)
+    assert billing.free_left_cents(row) == 3
+    with pytest.raises(billing.InsufficientBalance):
+        billing.charge_tool(key_id, 5, endpoint="tools/media-check")
+    billing.credit(key_id, 100)
+    info = billing.charge_tool(key_id, 5, endpoint="tools/media-check")
+    assert info["charged_cents"] == 5
+    assert info["balance_cents"] == 95
+    assert billing.free_left_cents(billing.verify_key(key)) == 3
+
+
+def test_fix_cycle_never_uses_free_pool(monkeypatch):
+    _promo_on(monkeypatch)
+    key, key_id = _make_key()
+    # Full 1000c free pool, zero paid balance: a fix cycle still 402s.
+    with pytest.raises(billing.InsufficientBalance):
+        billing.charge_cents(key_id, 25, endpoint="fix")
+    assert billing.free_left_cents(billing.verify_key(key)) == 1000
+
+
+def test_promo_key_creation_endpoint_reports_200(client, monkeypatch):
+    from gate import api
+    _promo_on(monkeypatch)
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-secret")
+    monkeypatch.setattr(api, "ADMIN_TOKEN", "admin-secret")
+    r = client.post("/billing/key", json={"name": "promo-client"},
+                    headers={"X-Admin-Token": "admin-secret"})
+    assert r.status_code == 200
+    assert r.json()["free_scans"] == 200
+    assert r.json()["key_id"] > 0
