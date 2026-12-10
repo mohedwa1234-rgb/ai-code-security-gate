@@ -1,0 +1,29 @@
+# AI Code Security Gate - Continue Hub block
+#
+# HOW TO PUBLISH (your step - needs a Continue account, no code changes):
+#   1. Sign in at https://hub.continue.dev
+#   2. Click "New block" in the top bar (or open
+#      https://hub.continue.dev/new?type=block&blockType=mcpServers)
+#   3. Paste the contents of this file as the block YAML
+#   4. Name: "AI Code Security Gate"
+#      Description: "Pre-merge security scanner for AI-generated code
+#      (PASS/WARN/FAIL). Blocks leaked secrets and prompt injections.
+#      41 tools, 5 pipelines, 51 MCP tools."
+#   5. Publish it publicly under your namespace
+#      (e.g. mohedwa1234-rgb/ai-code-security-gate).
+#
+# Users who install the block are asked for GATE_API_KEY when they add it
+# to their assistant. Get a free key (200 free scans until 31 Dec 2026,
+# then 20) at https://ai-code-security-gate.onrender.com - no card needed.
+# Pricing after the free scans: $0.05 per scan, paid in USDC on Base.
+
+name: AI Code Security Gate
+version: 1.0.0
+schema: v1
+mcpServers:
+  - name: AI Code Security Gate
+    type: streamable-http
+    url: https://ai-code-security-gate.onrender.com/mcp
+    requestOptions:
+      headers:
+        X-API-Key: ${{ inputs.GATE_API_KEY }}

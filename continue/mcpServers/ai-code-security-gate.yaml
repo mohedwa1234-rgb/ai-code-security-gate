@@ -1,0 +1,24 @@
+# AI Code Security Gate - local Continue MCP block
+#
+# Drop-in file for your own workspace. Copy it to:
+#   .continue/mcpServers/ai-code-security-gate.yaml
+# at the top level of your project, then set your key as a Continue secret:
+#   GATE_API_KEY=sk-gate-...
+# (Continue -> Settings -> Secrets, or export it before launching Continue.)
+#
+# Get a free key (200 free scans until 31 Dec 2026, then 20) at
+# https://ai-code-security-gate.onrender.com - no card needed.
+# Pricing after the free scans: $0.05 per scan, paid in USDC on Base.
+#
+# MCP tools are only available in Continue agent mode.
+
+name: AI Code Security Gate
+version: 1.0.0
+schema: v1
+mcpServers:
+  - name: AI Code Security Gate
+    type: streamable-http
+    url: https://ai-code-security-gate.onrender.com/mcp
+    requestOptions:
+      headers:
+        X-API-Key: ${{ secrets.GATE_API_KEY }}

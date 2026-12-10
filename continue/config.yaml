@@ -1,0 +1,34 @@
+# AI Code Security Gate - example Continue assistant config
+#
+# Copy this file to ~/.continue/config.yaml (or your workspace
+# .continue/config.yaml) and set your key as a Continue secret:
+#   GATE_API_KEY=sk-gate-...
+#
+# Get a free key (200 free scans until 31 Dec 2026, then 20) at
+# https://ai-code-security-gate.onrender.com - no card needed.
+# Pricing after the free scans: $0.05 per scan, paid in USDC on Base.
+#
+# MCP tools are only available in Continue agent mode.
+#
+# Once the Hub block is published (see README.md), you can replace the
+# inline mcpServers entry below with:
+#   mcpServers:
+#     - uses: mohedwa1234-rgb/ai-code-security-gate
+#       with:
+#         GATE_API_KEY: ${{ secrets.GATE_API_KEY }}
+
+name: AI Code Security Gate
+version: 1.0.0
+schema: v1
+rules:
+  - Before merging any AI-generated code, scan it with the AI Code
+    Security Gate (scan_code tool) and report the PASS / WARN / FAIL
+    verdict. Block the merge on FAIL (leaked secrets, prompt
+    injections, unsafe patterns) and explain how to fix each issue.
+mcpServers:
+  - name: AI Code Security Gate
+    type: streamable-http
+    url: https://ai-code-security-gate.onrender.com/mcp
+    requestOptions:
+      headers:
+        X-API-Key: ${{ secrets.GATE_API_KEY }}
