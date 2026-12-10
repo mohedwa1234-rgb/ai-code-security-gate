@@ -7,10 +7,13 @@
      (gate/assurance.py: إصلاح + إعادة فحص + تحقق مزدوج + سجل إثبات)،
      وعند اكتمال أي دورة يفتح PR إصلاح بالملفات المُصلحة.
 
-المصادقة مع GitHub: رمز PAT في متغير البيئة GITHUB_BOT_TOKEN (نطاق repo)
-— هذه هي الخطوة اليدوية الوحيدة للمالك (انظر README). غيابه يفشل بصوت
-عالٍ (503 مع تعليمات الإعداد) قبل أي مكالمة. الرمز لا يُسجَّل ولا يرجع
-في أي رد أبداً.
+المصادقة مع GitHub — وضعان (انظر README):
+  * GitHub App (مفضّل): GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY (PEM) +
+    GITHUB_APP_WEBHOOK_SECRET — يتحقق البوت من توقيع الـ webhook، ثم
+    يستبدل JWT قصير العمر برمز تثبيت لكل طلب؛ بلا PAT دائم على الخادم.
+  * PAT (احتياطي): GITHUB_BOT_TOKEN (نطاق repo). غياب أي مصادقة يفشل
+    بصوت عالٍ (503 مع تعليمات الإعداد) قبل أي مكالمة. الأسرار لا تُسجَّل
+    ولا ترجع في أي رد أبداً.
 
 الفوترة: فحص الـ PR نفسه مجاني (نقطة اعتراض مثل /webhook/github)؛ دورات
 الإصلاح تُخصم 25 سنت لكل ملف يكمل الدورة من مفتاح API يقدّمه مالك
@@ -22,12 +25,16 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import time
 
 import httpx
+import jwt
 
 from . import assurance, fixer, mcp_shield, report
 from .policy import decide, load_policy
@@ -46,6 +53,15 @@ SETUP_HINT = (
     "or returned in any response."
 )
 
+APP_SETUP_HINT = (
+    "GitHub App is not fully configured on the server. Set all three "
+    "environment variables on Render and redeploy: GITHUB_APP_ID, "
+    "GITHUB_APP_PRIVATE_KEY (the App's PEM private key), and "
+    "GITHUB_APP_WEBHOOK_SECRET. Alternatively set GITHUB_BOT_TOKEN "
+    "(classic PAT, `repo` scope) as a fallback. Secrets are never logged "
+    "or returned in any response."
+)
+
 _REPO_RE = re.compile(r"^[\w.\-]+/[\w.\-]+$")
 
 
@@ -61,6 +77,84 @@ def bot_token() -> str | None:
     """رمز البوت من البيئة (وقت الاستدعاء) — أو None."""
     token = os.environ.get("GITHUB_BOT_TOKEN", "").strip()
     return token or None
+
+
+# ---- GitHub App: توقيع webhook + JWT + رمز تثبيت ----
+
+APP_JWT_TTL_SECONDS = 600  # GitHub يرفض JWT بـ exp أبعد من 10 دقائق
+
+
+def _app_env() -> tuple[str, str, str]:
+    """متغيرات الـ App الثلاثة (مقصوصة) — أو سلاسل فارغة."""
+    return (
+        os.environ.get("GITHUB_APP_ID", "").strip(),
+        os.environ.get("GITHUB_APP_PRIVATE_KEY", "").strip(),
+        os.environ.get("GITHUB_APP_WEBHOOK_SECRET", "").strip(),
+    )
+
+
+def app_configured() -> bool:
+    """وضع الـ App مفعّل: المتغيرات الثلاثة كلها مضبوطة."""
+    return all(_app_env())
+
+
+def app_partially_configured() -> bool:
+    """بعض متغيرات الـ App مضبوط وبعضها لا — إعداد ناقص (يُسجَّل تحذير)."""
+    vals = _app_env()
+    return any(vals) and not all(vals)
+
+
+def verify_webhook_signature(body: bytes, signature: str | None,
+                             secret: str) -> bool:
+    """تحقق من توقيع GitHub webhook: ترويسة X-Hub-Signature-256 بصيغة
+    `sha256=<hex>` فوق HMAC-SHA256 للجسم الخام. أي توقيع ناقص أو مشوّه
+    أو خاطئ يرجع False — المقارنة بزمن ثابت."""
+    if not signature or not secret:
+        return False
+    if not signature.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), body,
+                        hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature[len("sha256="):])
+
+
+def _normalize_private_key(pem: str) -> str:
+    """المفتاح من متغير بيئة قد يأتي بـ `\\n` حرفية بدل أسطر حقيقية
+    (لصق من لوحة تحكم) — أعدها أسطراً قبل التوقيع."""
+    pem = pem.strip()
+    if "\\n" in pem and "\n" not in pem:
+        pem = pem.replace("\\n", "\n")
+    return pem
+
+
+def create_app_jwt(app_id: str, private_key_pem: str,
+                   now: int | None = None) -> str:
+    """JWT موقّع RS256 للـ App: iss = معرّف الـ App، وexp بعد 10 دقائق
+    (مع iat قبل دقيقة لامتصاص انحراف الساعة)."""
+    ts = int(now if now is not None else time.time())
+    payload = {"iat": ts - 60, "exp": ts + APP_JWT_TTL_SECONDS,
+               "iss": str(app_id)}
+    return jwt.encode(payload, _normalize_private_key(private_key_pem),
+                      algorithm="RS256")
+
+
+def installation_token(installation_id: int) -> str:
+    """استبدل JWT برمز تثبيت قصير العمر عبر
+    POST /app/installations/{id}/access_tokens — يرجع الرمز فقط.
+    المفتاح الخاص وJWT لا يُسجَّلان أبداً."""
+    app_id, private_key, _secret = _app_env()
+    if not app_id or not private_key:
+        raise GitHubBotNotConfigured(
+            "GitHub App is not configured: set GITHUB_APP_ID and "
+            "GITHUB_APP_PRIVATE_KEY")
+    app_jwt = create_app_jwt(app_id, private_key)
+    data = _gh("POST", f"/app/installations/{installation_id}/access_tokens",
+               app_jwt)
+    token = (data or {}).get("token") if isinstance(data, dict) else None
+    if not token:
+        raise GitHubBotError(
+            "installation token exchange returned no token")
+    return token
 
 
 def _gh(method: str, path: str, token: str, json_body: dict | None = None):

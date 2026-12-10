@@ -2331,6 +2331,7 @@ class GitHubBotIn(BaseModel):
     repository: str | dict | None = None
     pull_number: int | None = None
     pull_request: dict | None = None
+    installation: dict | None = None
     action: str | None = None
     head_sha: str | None = None
     base_ref: str | None = None
@@ -2341,19 +2342,39 @@ class GitHubBotIn(BaseModel):
 
 
 @app.post("/webhook/github/bot")
-def github_bot_webhook(payload: GitHubBotIn, request: Request,
-                       x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+async def github_bot_webhook(payload: GitHubBotIn, request: Request,
+                             x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """بوت PR تلقائي — يجلب ملفات الـ PR من GitHub، يفحصها، ينشر تعليقاً
     بالحكم، وعند اكتمال أي دورة إصلاح يفتح PR إصلاح بالملفات المُصلحة.
     يقبل شكل حدث GitHub الحقيقي ({repository: {full_name}, pull_request:
     {number, head: {sha}, base: {ref}}}) أو الشكل المبسط ({repository:
     "owner/repo", pull_number, head_sha, base_ref}).
-    - بلا GITHUB_BOT_TOKEN على الخادم يرجع 503 مع تعليمات الإعداد.
+    المصادقة — وضعان:
+    - GitHub App (عند ضبط GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY +
+      GITHUB_APP_WEBHOOK_SECRET): يتحقق من توقيع X-Hub-Signature-256
+      (401 عند غيابه أو خطئه)، ثم يستبدل JWT برمز تثبيت للطلب.
+    - PAT (احتياطي): بلا متغيرات الـ App يرجع GITHUB_BOT_TOKEN كما كان.
+    - بلا أي مصادقة على الخادم يرجع 503 مع تعليمات الإعداد.
     - فحص الـ PR نفسه مجاني (نقطة اعتراض مثل /webhook/github)؛ دورات
       الإصلاح تُخصم 25 سنت من مفتاح API (ترويسة X-API-Key أو حقل api_key).
       بلا مفتاح: التعليق يذكر أن الإصلاح متاح، ولا يُفتح PR إصلاح.
     - dry_run=true: يفحص الملفات المرسلة فقط، ويبني التعليق، بلا مكالمات
       GitHub وبلا خصم — ويقول ما الذي كان سيفعله."""
+    # وضع الـ App: تحقق من توقيع الـ webhook على الجسم الخام قبل أي شيء.
+    if github_bot.app_configured():
+        raw_body = await request.body()
+        signature = request.headers.get("X-Hub-Signature-256")
+        secret = os.environ.get("GITHUB_APP_WEBHOOK_SECRET", "")
+        if not github_bot.verify_webhook_signature(raw_body, signature,
+                                                   secret):
+            raise HTTPException(
+                status_code=401,
+                detail="invalid GitHub webhook signature")
+    elif github_bot.app_partially_configured():
+        logger.warning(
+            "GitHub App is only partially configured (set GITHUB_APP_ID, "
+            "GITHUB_APP_PRIVATE_KEY and GITHUB_APP_WEBHOOK_SECRET) — "
+            "falling back to GITHUB_BOT_TOKEN")
     repo = payload.repository
     pr_number = payload.pull_number
     head_sha = payload.head_sha
@@ -2403,9 +2424,21 @@ def github_bot_webhook(payload: GitHubBotIn, request: Request,
             "note": "dry run — no GitHub calls, no charges",
         }
 
-    token = github_bot.bot_token()
+    # المصادقة: رمز تثبيت الـ App عند وجود installation.id، وإلا PAT.
+    token = None
+    if github_bot.app_configured():
+        installation_id = (payload.installation or {}).get("id")
+        if installation_id:
+            try:
+                token = github_bot.installation_token(installation_id)
+            except github_bot.GitHubBotError as e:
+                raise HTTPException(status_code=502, detail=str(e))
     if token is None:
-        raise HTTPException(status_code=503, detail=github_bot.SETUP_HINT)
+        token = github_bot.bot_token()
+    if token is None:
+        detail = (github_bot.APP_SETUP_HINT if github_bot.app_configured()
+                  else github_bot.SETUP_HINT)
+        raise HTTPException(status_code=503, detail=detail)
     if payload.action and payload.action not in (
             "opened", "synchronize", "reopened", "ready_for_review"):
         return {"action_ignored": payload.action,
