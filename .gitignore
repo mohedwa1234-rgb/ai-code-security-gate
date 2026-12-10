@@ -6,3 +6,5 @@ gate.sarif
 gate.json
 billing.db
 *.db
+
+dist/
