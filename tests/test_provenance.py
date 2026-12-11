@@ -113,9 +113,9 @@ def test_endpoints_require_key(client):
 
 
 def test_endpoints_key_scoped(client):
-    key1, _ = billing.create_key("one")
-    key2, _ = billing.create_key("two")
-    _rec(key_id=1)
+    key1, id1 = billing.create_key("one")
+    key2, id2 = billing.create_key("two")
+    _rec(key_id=id1)
     r = client.get("/provenance", headers={"X-API-Key": key1})
     assert r.status_code == 200
     assert len(r.json()["records"]) == 1

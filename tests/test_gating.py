@@ -76,6 +76,26 @@ def test_scan_with_key_uses_free_scans_first(client):
     assert b["billing"]["free_scans_left"] == billing.FREE_SCANS_PER_KEY - 1
 
 
+def test_scan_empty_files_400_no_charge(client):
+    """Empty files list: 400 before any charge — the free pool and the
+    paid balance are untouched, and nothing lands in the usage log."""
+    key = _make_key()
+    row = billing.verify_key(key)
+    before_left = billing.free_scans_left(row)
+    before_balance = row["balance_cents"]
+    r = client.post("/scan", json={"files": []},
+                    headers={"X-API-Key": key})
+    assert r.status_code == 400, r.text
+    after = billing.verify_key(key)
+    assert billing.free_scans_left(after) == before_left
+    assert after["balance_cents"] == before_balance
+    with billing._connect() as conn:
+        n = billing._execute(
+            conn, "SELECT COUNT(*) AS c FROM usage_log WHERE key_id = ?",
+            (row["id"],)).fetchone()["c"]
+    assert n == 0
+
+
 def test_scan_batch_with_key_uses_free_scans_first(client):
     key = _make_key()
     r = client.post("/scan/batch", json={"files": [

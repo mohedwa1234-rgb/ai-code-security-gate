@@ -43,8 +43,10 @@ GET  /attest/badge?token=... -> شارة SVG للتضمين في README (خضر�
   رمادية not verified) — الختم يوثّق فحصاً في لحظة ما، وليس ضماناً مستقبلياً
 POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
   {api_key, tx_hash, ref?} — `ref` رمز شريك إحالة اختياري (عمولة 30%)
-POST /billing/key/free  {email, name?, ref?} -> مفتاح مجاني ذاتي بلا
-  دفع (مفتاح واحد لكل بريد، وبحد أقصى 5 يومياً من الشبكة الواحدة)
+GET  /billing/shared-keys -> المفاتيح المجانية المشتركة الخمسة (عامة،
+  بلا مصادقة): كل مفتاح 200 فحص تتجدد كل 24 ساعة، بلا تراكم.
+POST /billing/key/free -> متقاعد (410): المفاتيح المجانية بالبريد أُلغيت
+  واستُبدلت بالمشتركة — أي بريد وهمي كان يأخذ مفتاحاً.
 POST /affiliate/create  (X-Admin-Token) {code, name, wallet?} -> شريك + رابط إحالته
 POST /affiliate/bulk  (X-Admin-Token) {affiliates: [{code, name, wallet?}]}
   -> إنشاء جماعي، ذرّي لكل عنصر (created / skipped-duplicate / invalid)
@@ -99,6 +101,10 @@ async def _lifespan(app):
         jobs.mark_stale_interrupted()
     except Exception:
         logger.exception("mark_stale_interrupted failed")
+    try:
+        billing.ensure_shared_keys()
+    except Exception:
+        logger.exception("ensure_shared_keys failed")
     async with _mcp_app.lifespan(app):
         yield
 
@@ -265,7 +271,7 @@ code{word-break:break-all}
 <p data-i18n="subtitle">بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج:
 <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).</p>
 <p data-i18n="policy">السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.</p>
-<!--PROMO_BANNER_START--><div id="promoBanner" style="background:#f4f4f4;border:2px solid #111;border-radius:10px;padding:14px;margin:16px 0"><b data-i18n="promoBanner">عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.</b></div><!--PROMO_BANNER_END-->
+<!--PROMO_BANNER_START--><div id="promoBanner" style="background:#f4f4f4;border:2px solid #111;border-radius:10px;padding:14px;margin:16px 0"><b data-i18n="promoBanner">التجربة المجانية: 5 مفاتيح مشتركة للجميع — كل مفتاح 200 فحص يتجدد كل 24 ساعة، واللي ما بينصرف بيروح. بلا إيميل وبلا تسجيل.</b></div><!--PROMO_BANNER_END-->
 <!--MERGE_SECTION-->
 <h2 data-i18n="tryTitle">جرّب الفحص — 5 فحوصات مجانية</h2>
 <p data-i18n="tryText">الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.</p>
@@ -279,18 +285,10 @@ def greet(name):
 <pre id="out" data-i18n="resultHere">النتيجة ستظهر هنا…</pre>
 <button id="scanPdfBtn" class="copy" style="display:none;margin-top:8px" onclick="saveScanPdf()" data-i18n="savePdf">حفظ كـ PDF</button>
 <p id="tryDone" style="display:none"><span data-i18n="tryDone">انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.</span> <a href="#buyForm" data-i18n="tryBuyLink">اشترِ مفتاحك</a></p>
-<h2 data-i18n="freeTitle">احصل على مفتاح مجاني — بلا دفع</h2>
-<p data-i18n="freeText">اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.</p>
-<input id="freeEmail" data-i18n-ph="freeEmailPh" placeholder="بريدك الإلكتروني" style="width:100%;box-sizing:border-box;padding:10px;direction:ltr;text-align:left">
-<input id="freeName" data-i18n-ph="freeNamePh" placeholder="اسمك (اختياري)" style="width:100%;box-sizing:border-box;padding:10px;margin-top:8px">
-<br><br><button id="freeBtn" onclick="freeKey()" data-i18n="freeBtn">احصل على مفتاحي المجاني</button>
-<p id="freeMsg"></p>
-<div id="freeResult" style="display:none">
-<p data-i18n="buyKeyTitle">مفتاحك — احفظه الآن، لن يظهر مجدداً:</p>
-<div class="api-box"><div class="row"><code id="freeKey"></code>
-<button class="copy" onclick="copyText(document.getElementById('freeKey').textContent, this)" data-i18n="copyAddr">نسخ العنوان</button></div></div>
-<p id="freeBalance"></p>
-</div>
+<h2 data-i18n="sharedTitle">مفاتيح مجانية مشتركة — للجميع</h2>
+<p data-i18n="sharedText">5 مفاتيح مشتركة للجميع — بلا إيميل وبلا تسجيل: انسخ أي مفتاح واستخدمه فوراً. كل مفتاح 200 فحص تتجدد كل 24 ساعة، واللي ما بينصرف بيروح (ما بتتراكم).</p>
+<div id="sharedKeys"><p data-i18n="sharedLoading">جارٍ تحميل المفاتيح…</p></div>
+<p data-i18n="sharedNote">المفاتيح المشتركة للتجربة فقط ولا تُشحن — إذا خلصت أو بدك مفتاح خاص فيك، اشترِ مفتاحاً من قسم الشراء أدناه.</p>
 
 
 <h2 data-i18n="howTitle">كيف يعمل النظام؟</h2>
@@ -530,7 +528,7 @@ const I18N = {
     subtitle: 'بوابة أمان الكود المولّد بالذكاء الاصطناعي — جرّب 5 فحوصات مجانية، ثم اشترِ مفتاحاً وافحص كودك قبل الدمج: <b>PASS</b> (جاهز للشحن) أو <b>WARN</b> أو <b>FAIL</b> (محظور).',
     heroLine: 'الذكاء الاصطناعي كتب كودك — مين فحصه؟',
     policy: 'السياسة الافتراضية: أي سر مكشوف أو أي Critical → FAIL. أي High → WARN.',
-    promoBanner: 'عرض الإطلاق — 200 فحص مجاني لكل مفتاح جديد حتى 31 ديسمبر 2026، وتشمل الفحوصات المجانية الفحص والأدوات الـ 41 والخطوط الخمسة. بعدها يعود المفتاح الجديد إلى 20 فحصاً مجانياً.',
+    promoBanner: 'التجربة المجانية: 5 مفاتيح مشتركة للجميع — كل مفتاح 200 فحص يتجدد كل 24 ساعة، واللي ما بينصرف بيروح. بلا إيميل وبلا تسجيل.',
     title: 'AI Code Security Gate — بوابة أمان الكود',
     howTitle: 'كيف يعمل النظام؟',
     how1: '<b>جرّب مجاناً:</b> الصق كوداً في صندوق التجربة أعلاه وافحصه فوراً — 5 فحوصات مجانية، ثم اشترِ مفتاحاً من قسم الشراء لمتابعة الفحص.',
@@ -645,16 +643,13 @@ const I18N = {
     buyError: 'تعذّر التحقق من الدفع — تأكد من رقم العملية وحاول مجدداً.',
     buyKeyTitle: 'مفتاحك — احفظه الآن، لن يظهر مجدداً:',
     buyBalance: 'رصيدك: {usd}$ ({cents} سنتاً) — و{free} فحصاً مجانياً.',
-    freeTitle: 'احصل على مفتاح مجاني — بلا دفع',
-    freeText: 'اكتب بريدك الإلكتروني واسمك واحصل على مفتاحك فوراً مع __FREE_SCANS__ فحص مجاني — بلا بطاقة وبلا دفع وبلا انتظار. مفتاح مجاني واحد لكل بريد إلكتروني، وبحد أقصى 5 مفاتيح مجانية يومياً من الشبكة الواحدة.',
-    freeEmailPh: 'بريدك الإلكتروني',
-    freeNamePh: 'اسمك (اختياري)',
-    freeBtn: 'احصل على مفتاحي المجاني',
-    freeNeedEmail: 'اكتب بريدك الإلكتروني أولاً.',
-    freeInvalidEmail: 'البريد الإلكتروني غير صالح — تأكد منه وحاول مجدداً.',
-    freeWorking: 'جارٍ إنشاء مفتاحك المجاني…',
-    freeError: 'تعذّر إنشاء المفتاح — حاول مجدداً.',
-    freeLimit: 'وصلتَ حد المفاتيح المجانية — مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح يومياً من الشبكة الواحدة.',
+    sharedTitle: 'مفاتيح مجانية مشتركة — للجميع',
+    sharedText: '5 مفاتيح مشتركة للجميع — بلا إيميل وبلا تسجيل: انسخ أي مفتاح واستخدمه فوراً. كل مفتاح 200 فحص تتجدد كل 24 ساعة، واللي ما بينصرف بيروح (ما بتتراكم).',
+    sharedNote: 'المفاتيح المشتركة للتجربة فقط ولا تُشحن — إذا خلصت أو بدك مفتاح خاص فيك، اشترِ مفتاحاً من قسم الشراء أدناه.',
+    sharedLoading: 'جارٍ تحميل المفاتيح…',
+    sharedLeft: 'بقي {left} من {total} فحصاً — التجديد: {resets}',
+    sharedCopy: 'نسخ المفتاح',
+    sharedError: 'تعذّر تحميل المفاتيح — حدّث الصفحة وحاول مجدداً.',
     refTitle: 'أحِل وأربح 30%',
     refText: 'شارك رابط إحالتك الخاص — ولكل قناة رابط بوسم خاص (يوتيوب، فيسبوك…): كل استخراج يعطيك رابطاً جديداً فريداً، وترى لكل رابط مَن جاء منه ومَن دفع ومَن بانتظار الدفع، والعمولة المستحقة والمدفوعة. تربح 30% من كل ما يدفعه من يأتون عبر رابطك خلال أول 12 شهراً من إنشاء مفتاحهم، وتُدفع لك شهرياً بـ USDC. لطلب رابطك الخاص، راسل المالك.',
     refMyLinks: 'روابطي',
@@ -698,7 +693,7 @@ const I18N = {
     subtitle: 'AI-generated code security gate — 5 free trial scans, then buy a key and scan your code before merging: <b>PASS</b> (ready to ship), <b>WARN</b>, or <b>FAIL</b> (blocked).',
     heroLine: 'AI wrote your code. Who checked it?',
     policy: 'Default policy: any exposed secret or Critical → FAIL. Any High → WARN.',
-    promoBanner: 'Launch offer — 200 free scans for every new key until 31 December 2026. The free scans cover scanning, all 41 tools and all 5 pipelines. After that, new keys go back to 20 free scans.',
+    promoBanner: 'Free trial: 5 shared keys for everyone — each key 200 free scans, renewing every 24 hours. Unused scans expire (no rollover). No email, no signup.',
     title: 'AI Code Security Gate',
     howTitle: 'How does it work?',
     how1: '<b>Try it free:</b> paste code in the trial box above and scan it instantly — 5 free trial scans, then buy a key from the buy section to keep scanning.',
@@ -813,16 +808,13 @@ const I18N = {
     buyError: 'Could not verify the payment — check the transaction hash and try again.',
     buyKeyTitle: 'Your key — save it now, it will not be shown again:',
     buyBalance: 'Your balance: ${usd} ({cents} cents) — plus {free} free scans.',
-    freeTitle: 'Get a free key — no payment',
-    freeText: 'Enter your email and name and get your key instantly with __FREE_SCANS__ free scans — no card, no payment, no waiting. One free key per email, at most 5 free keys per day from one network.',
-    freeEmailPh: 'Your email',
-    freeNamePh: 'Your name (optional)',
-    freeBtn: 'Get my free key',
-    freeNeedEmail: 'Enter your email first.',
-    freeInvalidEmail: 'That email looks invalid — check it and try again.',
-    freeWorking: 'Creating your free key…',
-    freeError: 'Could not create the key — try again.',
-    freeLimit: 'Free key limit reached — one free key per email, at most 5 free keys per day from one network.',
+    sharedTitle: 'Shared free keys — for everyone',
+    sharedText: '5 shared keys for everyone — no email, no signup: copy any key and use it right away. Each key has 200 free scans that renew every 24 hours; unused scans expire (no rollover).',
+    sharedNote: 'Shared keys are for trying only and cannot be topped up — if they run out or you want your own private key, buy one in the purchase section below.',
+    sharedLoading: 'Loading the keys…',
+    sharedLeft: '{left} of {total} scans left — renews {resets}',
+    sharedCopy: 'Copy key',
+    sharedError: 'Could not load the keys — refresh the page and try again.',
     refTitle: 'Refer & earn 30%',
     refText: 'Share your own referral link — with a tagged link per channel (YouTube, Facebook…): every link you generate is a new unique link, and for each link you see who came from it, who paid, who is still pending, and the commission due vs paid. You earn 30% of everything your referrals pay during their first 12 months, paid monthly in USDC. Ask the owner for your own link.',
     refMyLinks: 'My links',
@@ -1006,35 +998,40 @@ async function buyKey(){
     res.style.display = 'block';
   } catch (e) { msg.textContent = I18N[lang].buyError; }
 }
-async function freeKey(){
-  const email = document.getElementById('freeEmail').value.trim();
-  const name = document.getElementById('freeName').value.trim();
-  const msg = document.getElementById('freeMsg');
-  const res = document.getElementById('freeResult');
-  res.style.display = 'none';
-  msg.textContent = '';
-  if (!email) { msg.textContent = I18N[lang].freeNeedEmail; return; }
-  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) { msg.textContent = I18N[lang].freeInvalidEmail; return; }
-  msg.textContent = I18N[lang].freeWorking;
+async function loadSharedKeys(){
+  const box = document.getElementById('sharedKeys');
+  if (!box) return;
   try {
-    const r = await fetch('/billing/key/free', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({email: email, name: name || undefined,
-        ref: lsGet('gate-ref') || undefined,
-        link_token: lsGet('gate-link-token') || undefined})});
+    const r = await fetch('/billing/shared-keys');
     const d = await r.json();
-    if (!r.ok) {
-      if (r.status === 429) { msg.textContent = I18N[lang].freeLimit; return; }
-      const err = (d.detail && (d.detail.error || d.detail)) || I18N[lang].freeError;
-      msg.textContent = typeof err === 'string' ? err : I18N[lang].freeError;
-      return;
-    }
-    document.getElementById('freeKey').textContent = d.api_key;
-    document.getElementById('freeBalance').textContent = I18N[lang].buyBalance
-      .replace('{usd}', d.balance_usd).replace('{cents}', d.balance_cents)
-      .replace('{free}', d.free_scans_left);
-    msg.textContent = '';
-    res.style.display = 'block';
-  } catch (e) { msg.textContent = I18N[lang].freeError; }
+    if (!r.ok || !d.keys) throw new Error('load failed');
+    box.innerHTML = '';
+    d.keys.forEach(function(k){
+      const row = document.createElement('div');
+      row.className = 'api-box';
+      const top = document.createElement('div');
+      top.className = 'row';
+      const name = document.createElement('b');
+      name.textContent = k.label;
+      const code = document.createElement('code');
+      code.textContent = k.key;
+      const btn = document.createElement('button');
+      btn.className = 'copy';
+      btn.textContent = I18N[lang].sharedCopy;
+      btn.onclick = function(){ copyText(k.key, btn); };
+      top.appendChild(name); top.appendChild(code); top.appendChild(btn);
+      const left = document.createElement('p');
+      left.style.margin = '6px 0 0';
+      const resets = k.resets_at ? new Date(k.resets_at).toLocaleString() : '';
+      left.textContent = I18N[lang].sharedLeft
+        .replace('{left}', k.free_scans_left).replace('{total}', k.free_scans_total)
+        .replace('{resets}', resets);
+      row.appendChild(top); row.appendChild(left);
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.innerHTML = '<p>' + I18N[lang].sharedError + '</p>';
+  }
 }
 const TRY_KEY = 'gate-try-left';
 const TRY_MAX = 5;
@@ -1617,6 +1614,7 @@ function saveScanPdf(){ saveToolPdf('scan'); }
 captureRef();
 fillWallet();
 applyLang();
+loadSharedKeys();
 loadToolKey();
 loadMyLinks();
 loadMerges();
@@ -1640,14 +1638,9 @@ def home():
     # عنوان محفظة الاستلام يُحقن وقت العرض (فارغاً إن لم تُضبط) —
     # قسم الشراء في الصفحة يخفي النموذج ويُظهر ملاحظة «يفتح قريباً» عندها.
     # صناديق الأدوات الإضافية وقسم الدمج مولّدان من الكتالوج الحي نفسه.
-    # بانر عرض الإطلاق يظهر ما دام العرض سارياً فقط، ويُزال بعد انتهائه.
+    # بانر المفاتيح المشتركة دائم — لا يُزال بانتهاء عرض الإطلاق، لأن
+    # المفاتيح المشتركة تبقى 200 فحص/يوم بعد 31 ديسمبر.
     page = LANDING.replace("__WALLET__", billing.receiving_wallet())
-    page = page.replace("__FREE_SCANS__", str(billing.new_key_free_scans()))
-    if not billing._promo_active():
-        start = page.find("<!--PROMO_BANNER_START-->")
-        end = page.find("<!--PROMO_BANNER_END-->")
-        if start != -1 and end != -1:
-            page = page[:start] + page[end + len("<!--PROMO_BANNER_END-->"):]
     page = page.replace("<!--EXTRA_TOOLS-->",
                         _landing_extra_tools_html())
     page = page.replace("<!--MERGE_SECTION-->", _landing_merge_html())
@@ -1850,13 +1843,18 @@ def scan_code(payload: ScanIn, request: Request,
     يُخصم 5 سنت من الفحوصات المجانية أولاً ثم من الرصيد، وعند نفاد
     الاثنين يرجع 402 مع تعليمات الدفع بـ USDC على Base. طلبات أسواق
     الـ API الوكيلة (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح
-    وبلا خصم — السوق تحاسبها."""
+    وبلا خصم — السوق تحاسبها. قائمة ملفات فارغة تُرفض 400 قبل أي خصم."""
     via = _marketplace_via(request)
     if via:
         billing_info = {"via": via, "charged_cents": 0,
                         "note": f"billed by {via}"}
+        row = None
     else:
         row = _require_key(x_api_key)
+    if not payload.files:
+        raise HTTPException(status_code=400,
+                            detail="no files to scan — send at least one file")
+    if not via:
         try:
             billing_info = billing.charge(row["id"], endpoint="scan")
         except billing.InsufficientBalance as e:
@@ -2626,9 +2624,22 @@ def scan_mcp(payload: McpScanIn, request: Request,
     يتطلب X-API-Key صالحاً (بدونه 401؛ لا تجربة مجانية). يرجع حكماً
     وتوصية اتصال. هذا فحص صحّة ثابت (Static) قبل الاتصال فقط: لا يستطيع
     كشف خادم يتحوّل إلى خبيث أثناء التشغيل. طلبات أسواق الـ API الوكيلة
-    (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح — السوق تحاسبها."""
-    if _marketplace_via(request) is None:
-        _require_key(x_api_key)
+    (RapidAPI/Zyla، سر مشترك صحيح) تُقبل بلا مفتاح — السوق تحاسبها.
+    يُخصم فحص واحد (5 سنت، من المجاني أولاً) قبل الفحص، تماماً مثل
+    /scan — وعند نفاد الرصيد يرجع 402."""
+    via = _marketplace_via(request)
+    if via:
+        billing_info = {"via": via, "charged_cents": 0,
+                        "note": f"billed by {via}"}
+    else:
+        row = _require_key(x_api_key)
+        try:
+            billing_info = billing.charge(row["id"], endpoint="scan/mcp")
+        except billing.InsufficientBalance as e:
+            raise HTTPException(
+                status_code=402,
+                detail=billing.payment_instructions(e.balance_cents,
+                                                    e.free_scans_left))
     if isinstance(payload.config, str):
         try:
             config = json.loads(payload.config)
@@ -2667,6 +2678,7 @@ def scan_mcp(payload: McpScanIn, request: Request,
         "findings": findings,
         "recommendation": recommendation,
         "recommendation_ar": recommendation_ar,
+        "billing": billing_info,
         "note": ("Static pre-connection hygiene check only: it cannot detect "
                  "a server that behaves well at scan time and turns malicious "
                  "at runtime."),
@@ -3915,6 +3927,11 @@ def topup(payload: TopupIn):
     row = billing.verify_key(payload.api_key)
     if row is None:
         raise HTTPException(status_code=401, detail="invalid API key")
+    if row.get("is_shared"):
+        raise HTTPException(
+            status_code=400,
+            detail="shared free keys cannot be topped up — "
+                   "buy a personal key to add paid balance")
     result = billing.apply_topup(row["id"], payload.tx_hash)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -3932,46 +3949,35 @@ def topup(payload: TopupIn):
     return result
 
 
-class FreeKeyIn(BaseModel):
-    email: str
-    name: str | None = None
-    ref: str | None = None
-    link_token: str | None = None
+@app.get("/billing/shared-keys")
+def shared_keys():
+    """المفاتيح المجانية المشتركة — عامة للجميع: 5 مفاتيح ثابتة، كل واحد
+    200 فحص تتجدد كل 24 ساعة، بلا تراكم. بلا مصادقة — القيم معروضة
+    على الصفحة الرئيسية أصلاً، فإخفاؤها هنا بلا معنى."""
+    by_name = dict(zip(billing.SHARED_FREE_NAMES, billing.SHARED_FREE_KEYS))
+    rows = billing.list_shared_keys()
+    keys = []
+    for row in rows:
+        keys.append({
+            "n": int(row["name"].split("-")[1]),
+            "label": row["name"],
+            "key": by_name[row["name"]],
+            "free_scans_left": billing.free_scans_left(row),
+            "free_scans_total": billing.SHARED_FREE_SCANS,
+            "resets_at": billing.shared_resets_at(row),
+        })
+    return {"keys": keys}
 
 
 @app.post("/billing/key/free")
-def free_key(payload: FreeKeyIn, request: Request):
-    """مفتاح مجاني ذاتي — بلا دفع وبلا رمز أدمن: أرسل {email, name} واحصل
-    على مفتاحك فوراً مع رصيد الفحوصات المجانية الحالي (200 أثناء عرض
-    الإطلاق، 20 بعده). الحماية: مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح
-    مجانية يومياً من الشبكة الواحدة — والتجاوز يرجع 429 برسالة عامة
-    واحدة لا تكشف أيُّ حدٍّ ضُرب. المفتاح الكامل يظهر مرة واحدة في الرد.
-    رابط الإحالة (إن وُجد) يُسجَّل كحدث key_created فقط — العمولة
-    تُحتسب لاحقاً عند الدفع الفعلي."""
-    try:
-        result = billing.create_free_key(
-            payload.email, payload.name, _try_client_ip_hash(request))
-    except billing.InvalidEmail:
-        raise HTTPException(status_code=400, detail="invalid email address")
-    except billing.FreeKeyLimit:
-        raise HTTPException(
-            status_code=429,
-            detail="free key limit reached — one free key per email, "
-                   "at most 5 free keys per day from one network")
-    if payload.ref or payload.link_token:
-        code, tag, token = _resolve_referral_link(payload.ref,
-                                                 payload.link_token)
-        if code:
-            _record_attribution_safe(code, token, tag, result["key_id"],
-                                     "key_created", 0, 0, "pending")
-    return {"api_key": result["api_key"], "key_id": result["key_id"],
-            "name": result["name"],
-            "balance_cents": result["balance_cents"],
-            "balance_usd": result["balance_usd"],
-            "free_scans_left": result["free_scans_left"],
-            "free_scans_total": result["free_scans_total"],
-            "price_cents": billing.PRICE_PER_SCAN_CENTS,
-            "warning": "Save this key now — it will not be shown again."}
+def free_key(request: Request):
+    """متقاعد: المفاتيح المجانية بالبريد أُلغيت — التجربة المجانية الآن
+    5 مفاتيح مشتركة ظاهرة للجميع (GET /billing/shared-keys). أي POST
+    هنا يرجع 410 مهما كان جسم الطلب."""
+    raise HTTPException(
+        status_code=410,
+        detail="Free keys by email are retired — try the 5 shared free keys: "
+               "GET /billing/shared-keys (each 200 scans, renewing every 24h).")
 
 
 class BuyIn(BaseModel):
@@ -4052,12 +4058,20 @@ def admin_usage_summary(x_admin_token: str | None = Header(default=None)):
             "SELECT COALESCE(SUM(free_scans_used), 0) AS free_used, "
             "COALESCE(SUM(balance_cents), 0) AS paid_balance "
             "FROM api_keys").fetchone()
+        per_key = billing._execute(
+            conn,
+            "SELECT k.id AS id, k.created_at AS created_at, "
+            "COUNT(u.id) AS calls, MIN(u.created_at) AS first_use, "
+            "MAX(u.created_at) AS last_use "
+            "FROM api_keys k LEFT JOIN usage_log u ON u.key_id = k.id "
+            "GROUP BY k.id, k.created_at ORDER BY k.id").fetchall()
     return {
         "checked_at": billing._now(),
         "total_keys": total_keys,
         "keys_last_24h": keys_24h,
         "usage_total": usage_total,
         "last_activity_at": last_activity,
+        "per_key": [dict(r) for r in per_key],
         "usage_last_24h": {
             "total": sum(r["calls"] for r in rows),
             "charged_cents": sum(r["charged_cents"] for r in rows),

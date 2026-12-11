@@ -225,6 +225,31 @@ def test_endpoint_requires_key(client):
     assert r.json()["detail"] == "invalid API key"
 
 
+def test_endpoint_charges_one_free_scan(client):
+    """POST /scan/mcp is metered like /scan: one free scan per call."""
+    key = _make_key()
+    before = billing.free_scans_left(billing.verify_key(key))
+    r = client.post("/scan/mcp", json={"name": "mcp.json",
+                                       "config": CLEAN_CONFIG},
+                    headers={"X-API-Key": key})
+    assert r.status_code == 200, r.text
+    assert r.json()["billing"]["charged_cents"] == 0
+    assert billing.free_scans_left(billing.verify_key(key)) == before - 1
+
+
+def test_endpoint_402_when_pool_exhausted(client):
+    """Exhausted free pool + zero paid balance: /scan/mcp returns 402."""
+    key = _make_key()
+    row = billing.verify_key(key)
+    for _ in range(row["free_scans_total"]):
+        billing.charge(row["id"], endpoint="scan")
+    assert billing.free_scans_left(billing.verify_key(key)) == 0
+    r = client.post("/scan/mcp", json={"name": "mcp.json",
+                                       "config": CLEAN_CONFIG},
+                    headers={"X-API-Key": key})
+    assert r.status_code == 402, r.text
+
+
 def test_scan_engine_covers_mcp_json_automatically(client):
     """ملف mcp.json عبر /scan العادي — الدرع يعمل تلقائياً."""
     r = client.post("/scan", json={"files": [

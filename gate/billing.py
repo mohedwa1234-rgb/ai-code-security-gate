@@ -15,9 +15,11 @@
      أو يشتري العميل مفتاحه ذاتياً: يرسل USDC ثم يستدعي POST /billing/buy
      مع {tx_hash} — نتحقق من التحويل وننشئ له مفتاحاً مشحوناً فوراً
      (نفس المعاملة لا تُحتسب مرتين — لا لشحنة ولا لشراء).
-     أو يأخذ مفتاحاً مجانياً ذاتياً: POST /billing/key/free مع {email, name}
-     — بلا دفع، مفتاح واحد لكل بريد، وبحد أقصى 5 مفاتيح مجانية يومياً
-     من الشبكة الواحدة (هاش البريد وهاش IP فقط — لا يُحفظ أيٌّ منهما خاماً).
+     أو يستخدم أحد المفاتيح المجانية المشتركة الخمسة (GET
+     /billing/shared-keys): ظاهرة للجميع على الصفحة الرئيسية، كل واحد
+     200 فحص تتجدد كل 24 ساعة بلا تراكم — بلا إيميل وبلا تسجيل.
+     المفاتيح المجانية بالبريد (POST /billing/key/free) أُلغيت: أي
+     بريد وهمي كان يأخذ مفتاحاً، فاستُبدلت بالمشتركة.
   2. العميل يرسل USDC على شبكة Base إلى محفظة المالك (RECEIVING_WALLET).
   3. العميل يستدعي POST /billing/topup مع {api_key, tx_hash} — نتحقق من
      التحويل على السلسلة عبر RPC عام، ونضيف الرصيد.
@@ -36,7 +38,7 @@ import secrets
 import sqlite3
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PRICE_PER_SCAN_CENTS = int(os.environ.get("PRICE_PER_SCAN_CENTS", "5"))
@@ -74,6 +76,23 @@ def new_key_free_scans() -> int:
 # المفتاح المجاني الذاتي: مفتاح واحد لكل بريد إلكتروني، وبحد أقصى
 # FREE_KEYS_PER_IP_PER_DAY مفاتيح مجانية يومياً من الشبكة الواحدة.
 FREE_KEYS_PER_IP_PER_DAY = int(os.environ.get("FREE_KEYS_PER_IP_PER_DAY", "5"))
+
+# المفاتيح المجانية المشتركة: 5 مفاتيح ثابتة ظاهرة للجميع على الصفحة
+# الرئيسية — عامة بالتصميم (PUBLIC BY DESIGN). قيمها نصاً صريحاً هنا
+# لأن الصفحة تعرضها لأي زائر لينسخها؛ لا تُعامل كأسرار ولا تُدوَّر
+# إلا بقرار صريح من المالك. كل مفتاح 200 فحص تتجدد كل 24 ساعة
+# (بلا تراكم: ما لا يُصرف يضيع عند التجديد).
+SHARED_FREE_SCANS = 200
+SHARED_FREE_WINDOW_HOURS = 24
+SHARED_FREE_NAMES = ("shared-01", "shared-02", "shared-03",
+                     "shared-04", "shared-05")
+SHARED_FREE_KEYS = (
+    "sk-gate-shared-BiRKYt9B3fuKar6RzLkFXoZhsUmhErSp",
+    "sk-gate-shared-hrmNlVVqQcWsfw77A5IlJy9QdkhBoQ5s",
+    "sk-gate-shared-IAK71zyWZJTOvM0emrqz3aaTPey5RrWg",
+    "sk-gate-shared-6lBsLyXIn77KTLagMcpd14T11r6ZSAKo",
+    "sk-gate-shared-ViB5Hw3aW3_73uY8M1sE1OzbW1Kytzpf",
+)
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
@@ -126,7 +145,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
     balance_cents INTEGER NOT NULL DEFAULT 0,
     free_scans_used INTEGER NOT NULL DEFAULT 0,
     free_scans_total INTEGER NOT NULL DEFAULT 20,
-    free_cents_used INTEGER NOT NULL DEFAULT 0
+    free_cents_used INTEGER NOT NULL DEFAULT 0,
+    is_shared INTEGER NOT NULL DEFAULT 0,
+    free_period_start TEXT
 );
 CREATE TABLE IF NOT EXISTS usage_log (
     id INTEGER PRIMARY KEY,
@@ -184,6 +205,12 @@ def _migrate_sqlite(conn):
     if "free_cents_used" not in cols:
         conn.execute("ALTER TABLE api_keys ADD COLUMN "
                      "free_cents_used INTEGER NOT NULL DEFAULT 0")
+    if "is_shared" not in cols:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN "
+                     "is_shared INTEGER NOT NULL DEFAULT 0")
+    if "free_period_start" not in cols:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN "
+                     "free_period_start TEXT")
     conn.commit()
 
 
@@ -194,6 +221,10 @@ def _migrate_pg(conn):
                     "free_scans_total INTEGER NOT NULL DEFAULT 20")
         cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS "
                     "free_cents_used INTEGER NOT NULL DEFAULT 0")
+        cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS "
+                    "is_shared INTEGER NOT NULL DEFAULT 0")
+        cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS "
+                    "free_period_start TEXT")
     conn.commit()
 
 
@@ -235,15 +266,10 @@ def create_key(name: str) -> tuple[str, int]:
 
 def create_free_key(email: str, name: str | None,
                     ip_hash: str = "") -> dict:
-    """أنشئ مفتاحاً مجانياً ذاتياً — بلا دفع: {email, name} -> مفتاح كامل
-    يظهر مرة واحدة في الرد، مع رصيد الفحوصات المجانية الحالي
-    (200 أثناء عرض الإطلاق، 20 بعده). الحماية من الإساءة: مفتاح واحد
-    لكل بريد إلكتروني (بعد التطبيع: قصّ الفراغات وتصغير الحروف)، وبحد
-    أقصى FREE_KEYS_PER_IP_PER_DAY مفاتيح مجانية يومياً من الشبكة
-    الواحدة. يُحفظ هاش البريد وهاش IP فقط — لا يُحفظ أيٌّ منهما خاماً،
-    ولا يُكشف للعميل أيُّ حدٍّ بعينه: كل تجاوز يرفع FreeKeyLimit برسالة
-    واحدة عامة. كل شيء في معاملة واحدة: أي فشل يلغي إنشاء المفتاح
-    معه فلا يبقى مفتاح يتيم بلا مطالبة."""
+    """(إرث — مسار POST /billing/key/free أُلغي ويرجع 410.) أنشئ مفتاحاً
+    مجانياً بالبريد — تُبقي الدالة للاختبارات كمساعد تأسيسي فقط.
+    الحماية الأصلية: مفتاح واحد لكل بريد إلكتروني، وبحد أقصى
+    FREE_KEYS_PER_IP_PER_DAY مفاتيح مجانية يومياً من الشبكة الواحدة."""
     email_norm = (email or "").strip().lower()
     if not email_norm or len(email_norm) > 254 or not _EMAIL_RE.match(email_norm):
         raise InvalidEmail()
@@ -299,7 +325,100 @@ def verify_key(key: str) -> dict | None:
     with _connect() as conn:
         row = _execute(conn, "SELECT * FROM api_keys WHERE key_hash = ?",
                        (_hash_key(key.strip()),)).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        return _maybe_reset_shared(conn, dict(row))
+
+
+def _maybe_reset_shared(conn, row: dict) -> dict:
+    """إن كان المفتاح مشتركاً وانقضت نافذة الـ 24 ساعة (أو لم تُسجَّل
+    بداية نافذة بعد): صفّر العدّادات وابدأ نافذة جديدة، وأعد الصف
+    الطازج. بلا تراكم بالبناء: الصفّرة تعيد المجموع إلى 200 دائماً.
+    مفتاح غير مشترك أو نافذة سارية: يرجع الصف كما هو بلا كتابة."""
+    if not row.get("is_shared"):
+        return row
+    start_raw = row.get("free_period_start")
+    now = datetime.now(timezone.utc)
+    reset = True
+    if start_raw:
+        try:
+            start = datetime.fromisoformat(start_raw)
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            reset = ((now - start).total_seconds()
+                     >= SHARED_FREE_WINDOW_HOURS * 3600)
+        except ValueError:
+            reset = True
+    if not reset:
+        return row
+    _execute(conn, "UPDATE api_keys SET free_scans_used = 0, "
+                   "free_cents_used = 0, free_period_start = ? WHERE id = ?",
+             (_now(), row["id"]))
+    fresh = _execute(conn, "SELECT * FROM api_keys WHERE id = ?",
+                     (row["id"],)).fetchone()
+    return dict(fresh) if fresh else row
+
+
+def shared_resets_at(row: dict) -> str | None:
+    """متى تنتهي النافذة الحالية لمفتاح مشترك (بدايتها + 24 ساعة)."""
+    start_raw = row.get("free_period_start")
+    if not start_raw:
+        return None
+    try:
+        start = datetime.fromisoformat(start_raw)
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    return (start + timedelta(hours=SHARED_FREE_WINDOW_HOURS)).isoformat()
+
+
+def ensure_shared_keys() -> list[dict]:
+    """أنشئ المفاتيح المشتركة الخمسة إن غاب أحدها — آمنة للتكرار
+    (idempotent): تُدخل فقط الأسماء الغائبة، ولا تلمس الموجود. تُستدعى
+    عند بدء التطبيق وعند طلب GET /billing/shared-keys."""
+    created = []
+    with _connect() as conn:
+        for name, key in zip(SHARED_FREE_NAMES, SHARED_FREE_KEYS):
+            row = _execute(conn, "SELECT id FROM api_keys WHERE name = ?",
+                           (name,)).fetchone()
+            if row:
+                continue
+            params = (_hash_key(key), name, _now(), SHARED_FREE_SCANS, _now())
+            if _backend() == "pg":
+                cur = _execute(
+                    conn,
+                    "INSERT INTO api_keys (key_hash, name, created_at, "
+                    "free_scans_total, is_shared, free_period_start) "
+                    "VALUES (?, ?, ?, ?, 1, ?) RETURNING id", params)
+                key_id = cur.fetchone()["id"]
+            else:
+                cur = _execute(
+                    conn,
+                    "INSERT INTO api_keys (key_hash, name, created_at, "
+                    "free_scans_total, is_shared, free_period_start) "
+                    "VALUES (?, ?, ?, ?, 1, ?)", params)
+                key_id = cur.lastrowid
+            created.append({"id": key_id, "name": name})
+    return created
+
+
+def list_shared_keys() -> list[dict]:
+    """المفاتيح المشتركة الخمسة بصفوفها الكاملة، بعد أي تجديد مستحق
+    لنافذتها — بالترتيب الثابت shared-01..shared-05."""
+    ensure_shared_keys()
+    by_name = dict(zip(SHARED_FREE_NAMES, SHARED_FREE_KEYS))
+    with _connect() as conn:
+        rows = _execute(
+            conn,
+            "SELECT * FROM api_keys WHERE is_shared = 1 ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            row = _maybe_reset_shared(conn, dict(r))
+            if row["name"] in by_name:
+                out.append(row)
+        out.sort(key=lambda r: SHARED_FREE_NAMES.index(r["name"]))
+        return out
 
 
 def list_keys() -> list[dict]:
@@ -376,7 +495,7 @@ def charge(key_id: int, endpoint: str = "scan") -> dict:
                        (key_id,)).fetchone()
         if row is None:
             raise InvalidKey()
-        row = dict(row)
+        row = _maybe_reset_shared(conn, dict(row))
         if free_left_cents(row) >= PRICE_PER_SCAN_CENTS:
             _execute(conn, "UPDATE api_keys SET free_scans_used = free_scans_used + 1 "
                            "WHERE id = ?", (key_id,))
@@ -409,7 +528,7 @@ def charge_tool(key_id: int, cents: int, endpoint: str = "tool") -> dict:
                        (key_id,)).fetchone()
         if row is None:
             raise InvalidKey()
-        row = dict(row)
+        row = _maybe_reset_shared(conn, dict(row))
         if free_left_cents(row) >= cents:
             _execute(conn, "UPDATE api_keys SET free_cents_used = free_cents_used + ? "
                            "WHERE id = ?", (cents, key_id))

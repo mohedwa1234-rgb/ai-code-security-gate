@@ -400,11 +400,17 @@ def test_admin_summary_counts(client, monkeypatch):
                    headers={"X-Admin-Token": "admin-secret"})
     assert r.status_code == 200
     body = r.json()
-    assert body["total_keys"] == 1
-    assert body["keys_last_24h"] == 1
+    # 1 created key + the 5 shared keys ensured at app startup
+    assert body["total_keys"] == 6
+    assert body["keys_last_24h"] == 6
     assert body["usage_total"] == 3
     assert body["usage_last_24h"]["total"] == 3
     assert body["last_activity_at"]
     assert body["free_scans_used_total"] == 2
     assert body["topups_last_24h"] == {"count": 0, "amount_cents": 0}
     assert "sk-gate-" not in r.text
+    per_key = {row["id"]: row for row in body["per_key"]}
+    assert len(per_key) == 6
+    assert per_key[key_id]["calls"] == 3
+    assert per_key[key_id]["first_use"]
+    assert per_key[key_id]["last_use"]

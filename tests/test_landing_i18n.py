@@ -154,7 +154,7 @@ def test_every_v1_param_description_has_arabic():
     assert not missing, missing
 
 
-# ---- launch promo banner (200 free scans until 31 Dec 2026) ----
+# ---- shared free-keys banner (5 public keys, 200 scans, 24h reset) ----
 
 def test_promo_banner_shown_when_promo_on(client, monkeypatch):
     from datetime import date
@@ -162,13 +162,14 @@ def test_promo_banner_shown_when_promo_on(client, monkeypatch):
     monkeypatch.setattr(billing, "PROMO_END", date(2027, 6, 30))
     html = _home(client)
     assert 'id="promoBanner"' in html
-    assert "200" in html and "31 ديسمبر 2026" in html
-    assert "Launch offer" in html  # English string lives in the I18N dict
+    assert "200" in html and "مفاتيح مشتركة" in html
+    assert "Shared free keys" in html  # English string lives in the I18N dict
     assert "200 free scans" in html
 
 
-def test_promo_banner_hidden_when_promo_off(client):
-    # conftest turns the promo off for every test by default: the banner
-    # div is stripped (the promoBanner strings stay in the I18N dict).
+def test_promo_banner_shown_when_promo_off(client):
+    # The shared-keys banner is permanent: the shared keys stay 200/day
+    # after the launch promo ends, so the banner is never stripped.
     html = _home(client)
-    assert 'id="promoBanner"' not in html
+    assert 'id="promoBanner"' in html
+    assert "200 free scans" in html

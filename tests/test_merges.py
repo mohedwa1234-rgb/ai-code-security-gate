@@ -340,15 +340,15 @@ def test_merge_section_has_own_key_input(client):
         assert "mergeKey()" in body[:1500], fn
 
 
-def test_free_key_form_is_above_buy_section(client):
-    """The free-key form moved directly under the hero try-it box, above
-    the USDC buy section (which is untouched below it)."""
+def test_shared_keys_section_is_above_buy_section(client):
+    """The shared-keys section sits directly under the hero try-it box,
+    above the USDC buy section (which is untouched below it)."""
     r = client.get("/")
     assert r.status_code == 200
     text = r.text
-    assert text.index('id="freeEmail"') < text.index('id="buyForm"')
-    assert text.index('id="freeEmail"') < text.index('data-i18n="howTitle"')
-    assert text.index('id="freeBtn"') < text.index('id="buyBtn"')
+    assert text.index('id="sharedKeys"') < text.index('id="buyForm"')
+    assert text.index('id="sharedKeys"') < text.index('data-i18n="howTitle"')
+    assert text.index('data-i18n="sharedTitle"') < text.index('id="buyBtn"')
 
 
 def test_every_landing_tool_box_has_batch_scan(client):
