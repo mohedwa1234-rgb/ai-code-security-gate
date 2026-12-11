@@ -82,8 +82,9 @@ def test_tool_accepts_list_secret(client, two_list_secrets):
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers=_proxy_headers(SECRET_TWO))
     assert r.status_code == 200
-    assert r.json()["billing"]["via"] == "rapidapi"
-    assert r.json()["billing"]["charged_cents"] == 0
+    # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215)؛
+    # القبول بالسر نفسه هو ما يُختبَر هنا.
+    assert "billing" not in r.json()
 
 
 # ---- union: single var + list both work ----

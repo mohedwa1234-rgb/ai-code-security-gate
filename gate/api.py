@@ -2995,11 +2995,12 @@ def tool_prompt_gate(payload: PromptGateIn, request: Request,
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="text must not be empty")
     key_row, key_hash, via = _tool_caller(request, x_api_key)
-    info = _charge_tool_call(key_row, key_hash, via, "prompt-gate",
-                             tools.PRICE_PROMPT_GATE_CENTS)
-    result = tools.sanitize_prompt(payload.text)
-    result["billing"] = info
-    return result
+    # الخصم والتسجيل يحدثان كالمعتاد، لكن الرد نفسه بلا كتلة billing:
+    # Zyla (القائمة 16215) تشترط ذلك — المشترك يُحاسَب عبر السوق لا عبر
+    # الرد، والرصيد يبقى قابلاً للاستعلام عبر /billing/balance و/tools/usage.
+    _charge_tool_call(key_row, key_hash, via, "prompt-gate",
+                      tools.PRICE_PROMPT_GATE_CENTS)
+    return tools.sanitize_prompt(payload.text)
 
 
 class MemoryIn(BaseModel):

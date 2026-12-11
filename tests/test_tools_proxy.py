@@ -97,9 +97,9 @@ def test_proxied_prompt_gate_rapidapi(client, proxy_secret):
     assert r.status_code == 200
     body = r.json()
     assert "bob@example.com" not in body["sanitized_text"]
-    assert body["billing"]["via"] == "rapidapi"
-    assert body["billing"]["charged_cents"] == 0
-    assert "billed by rapidapi" in body["billing"]["note"]
+    # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215)؛
+    # الاستخدام يُسجَّل بـ 0¢ كالمعتاد.
+    assert "billing" not in body
     rows = _usage_for("marketplace:rapidapi", "prompt-gate")
     assert len(rows) == 1 and rows[0]["price_cents"] == 0
 
@@ -163,8 +163,9 @@ def test_proxied_prompt_gate_zyla(client, zyla_secret):
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers=_zyla_headers())
     assert r.status_code == 200
-    assert r.json()["billing"]["via"] == "zyla"
-    assert r.json()["billing"]["charged_cents"] == 0
+    # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215)؛
+    # الاستخدام يُسجَّل بـ 0¢ كالمعتاد.
+    assert "billing" not in r.json()
     assert _usage_for("marketplace:zyla", "prompt-gate")
 
 
@@ -176,9 +177,13 @@ def test_proxied_all_other_tools_accepted(client, proxy_secret, tool_id):
                     headers=_rapidapi_headers())
     assert r.status_code == 200, (tool_id, r.text)
     body = r.json()
-    billing_block = body.get("billing", {})
-    assert billing_block.get("via") == "rapidapi"
-    assert billing_block.get("charged_cents") == 0
+    if tool_id == "prompt-gate":
+        # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215).
+        assert "billing" not in body
+    else:
+        billing_block = body.get("billing", {})
+        assert billing_block.get("via") == "rapidapi"
+        assert billing_block.get("charged_cents") == 0
     assert _usage_for("marketplace:rapidapi", tool_id)
 
 
@@ -279,7 +284,9 @@ def test_direct_key_401_402_and_success_unchanged(client):
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers={"X-API-Key": key})
     assert r.status_code == 200
-    assert r.json()["billing"]["charged_cents"] == 1
+    # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215)؛
+    # الخصم يُثبَت من الرصيد لا من الرد.
+    assert "billing" not in r.json()
     assert billing.verify_key(key)["balance_cents"] == before - 1
     h = billing.verify_key(key)["key_hash"]
     assert _usage_for(h, "prompt-gate")

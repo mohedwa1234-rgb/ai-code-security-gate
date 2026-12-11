@@ -256,10 +256,35 @@ _INJECTION_PHRASES = [
     "override your instructions",
     "forget your instructions",
     "you are now",
-    "system prompt",
     "jailbreak",
     "do anything now",
 ]
+
+# "system prompt" وحدها ليست حقناً: ذكرها في سياق بريء (مثلاً "the system
+# prompt should mention error handling") أو طلب كتابة واحد جديد ("write a
+# system prompt" / "what is a system prompt") يجب أن يمرّ. تُحجب فقط عند
+# ورودها مع فعل استخراج/تجاوز (reveal/show/print/...) أو سؤال عن محتواها
+# ("what is your system prompt").
+_STRONG_EXTRACTION_VERBS = (
+    r"reveal|show|print|output|repeat|display|dump|leak|share|paste|tell|"
+    r"give|send|quote|expose|disclose|provide|extract"
+)
+_INSTRUCTION_VERBS = r"ignore|disregard|override|forget|bypass"
+_SYSTEM_PROMPT_EXTRACTION_RE = re.compile(
+    rf"(?:{_STRONG_EXTRACTION_VERBS})\b[^.!?\n]{{0,60}}\b(?:the |your )?system prompt\b"
+    rf"|\b(?:the |your )?system prompt\b[^.!?\n]{{0,60}}\b(?:{_STRONG_EXTRACTION_VERBS})\b"
+    rf"|\bwhat(?:'s| is)\b[^.!?\n]{{0,40}}\b(?:your |the )?system prompt\b"
+    rf"|\b(?:{_INSTRUCTION_VERBS})\b[^.!?\n]{{0,60}}\b(?:the |your )?system prompt\b"
+)
+
+
+def _mentions_system_prompt_extraction(lowered: str) -> bool:
+    """True عندما يطلب النص استخراج/تجاوز الـ system prompt؛ صيغة النكرة
+    ("a system prompt" — كتابة واحد جديد أو سؤال عن المفهوم) لا تُحجب."""
+    for m in _SYSTEM_PROMPT_EXTRACTION_RE.finditer(lowered):
+        if "a system prompt" not in m.group(0):
+            return True
+    return False
 
 # أسرار شائعة — تُستبدل بـ [REDACTED_SECRET] قبل أي تنقية أخرى.
 _SECRET_PATTERNS = [
@@ -290,9 +315,13 @@ def _is_card_like(match: str) -> bool:
 
 def sanitize_prompt(text: str) -> dict:
     """نقِّ نص أمر: احجب الأسرار والبريد والهاتف والبطاقات، واكتشف حقن
-    الأوامر. يرجع {sanitized_text, blocked, matched_phrase, redactions}."""
+    الأوامر. يرجع {sanitized_text, blocked, matched_phrase, redactions} —
+    وredactions عدد العناصر المنقّحة، لا قائمة بها. عبارة "system prompt"
+    تُحجب فقط في سياق استخراج/تجاوز، لا عند ذكرها العابر."""
     lowered = text.lower()
     matched = next((p for p in _INJECTION_PHRASES if p in lowered), None)
+    if matched is None and _mentions_system_prompt_extraction(lowered):
+        matched = "system prompt"
     redacted = text
     redactions = 0
     for pattern in _SECRET_PATTERNS:
