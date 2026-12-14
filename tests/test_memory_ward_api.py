@@ -192,3 +192,82 @@ def test_no_payload_persistence(client):
         pool_rows = conn.execute(
             "SELECT day, used FROM memory_ward_pool").fetchall()
     assert len(pool_rows) == 1 and pool_rows[0]["used"] == 1
+
+
+# ---- marketplace proxy (RapidAPI/Zyla): no pool, no IP cap, no charge ----
+# Mirrors tests/test_rapidapi_proxy.py: a proxied call carries a shared
+# secret header and no gate key; the marketplace bills its subscriber,
+# so the gate must not drain the shared free pool or apply the per-IP
+# cap to it. A wrong secret authenticates nothing and falls through to
+# the normal paths.
+
+RAPIDAPI_SECRET = "test-mw-rapidapi-secret"
+ZYLA_SECRET = "test-mw-zyla-secret"
+
+
+@pytest.fixture()
+def marketplace_secrets(monkeypatch):
+    monkeypatch.setattr(gate_api, "RAPIDAPI_PROXY_SECRET", RAPIDAPI_SECRET)
+    monkeypatch.setattr(gate_api, "RAPIDAPI_PROXY_SECRETS", "")
+    monkeypatch.setattr(gate_api, "ZYLA_ORIGIN_SECRET", ZYLA_SECRET)
+
+
+def test_marketplace_rapidapi_bypasses_exhausted_pool_and_ip_cap(
+        client, marketplace_secrets, monkeypatch):
+    monkeypatch.setattr(billing, "MEMORY_WARD_POOL_DAILY", 0)  # pool empty
+    monkeypatch.setattr(gate_api, "MEMORY_WARD_IP_DAILY", 0)  # IP capped
+    headers = {"X-RapidAPI-Proxy-Secret": RAPIDAPI_SECRET}
+    for _ in range(3):  # repeated calls: never 429, never capped
+        r = client.post("/memory-ward/scan", json={"entries": PLANTED},
+                        headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["entries_scanned"] == 6
+        assert body["billing"] == {"via": "marketplace:rapidapi",
+                                   "charged_cents": 0,
+                                   "note": "billed by rapidapi"}
+        assert body["pool"]["used_today"] == 0  # pool untouched
+    assert client.get("/memory-ward/pool").json()["used_today"] == 0
+
+
+def test_marketplace_zyla_bypasses_pool_and_charges_nothing(
+        client, marketplace_secrets, monkeypatch):
+    monkeypatch.setattr(billing, "MEMORY_WARD_POOL_DAILY", 0)
+    # even with a funded gate key present, the marketplace path wins
+    # and the key is not charged
+    key, key_id = billing.create_key("mw-marketplace")
+    billing.credit(key_id, 500)
+    r = client.post("/memory-ward/scan", json=PLANTED[:1],
+                    headers={"X-Origin-Key": ZYLA_SECRET,
+                             "X-API-Key": key})
+    assert r.status_code == 200, r.text
+    assert r.json()["billing"]["via"] == "marketplace:zyla"
+    assert r.json()["billing"]["charged_cents"] == 0
+    assert billing.verify_key(key)["balance_cents"] == 500
+    with billing._connect() as conn:
+        usage = billing._execute(
+            conn, "SELECT * FROM usage_log WHERE key_id = ?",
+            (key_id,)).fetchall()
+    assert usage == []
+    assert client.get("/memory-ward/pool").json()["used_today"] == 0
+
+
+def test_marketplace_caps_still_apply(client, marketplace_secrets):
+    headers = {"X-RapidAPI-Proxy-Secret": RAPIDAPI_SECRET}
+    big = [{"memory": f"fact {i}"} for i in range(5001)]
+    assert client.post("/memory-ward/scan", json=big,
+                       headers=headers).status_code == 413
+    assert client.post("/memory-ward/scan", json={"entries": []},
+                       headers=headers).status_code == 400
+    assert client.get("/memory-ward/pool").json()["used_today"] == 0
+
+
+def test_marketplace_wrong_secret_falls_through_to_pool(
+        client, marketplace_secrets, monkeypatch):
+    monkeypatch.setattr(billing, "MEMORY_WARD_POOL_DAILY", 0)
+    r = client.post("/memory-ward/scan", json=PLANTED[:1],
+                    headers={"X-RapidAPI-Proxy-Secret": "not-the-secret"})
+    assert r.status_code == 429  # anonymous free path, pool exhausted
+    r = client.post("/memory-ward/scan", json=PLANTED[:1],
+                    headers={"X-Origin-Key": "not-the-secret"})
+    assert r.status_code == 429

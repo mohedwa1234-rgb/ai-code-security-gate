@@ -4025,10 +4025,13 @@ async def memory_ward_scan(
         x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     """افحص ذاكرة وكيل مستضافاً: الجسم JSON — مصفوفة مدخلات، أو
     {"entries": [...]}، أو {"results": [...]} بصيغة Mem0، مع
-    stale_days اختياري. بلا مفتاح: من الرصيد المشترك اليومي (500
-    للجميع معاً؛ عند النفاد 429). بمفتاح X-API-Key: خصم $2 من الرصيد
-    المدفوع وتجاوز الرصيد المشترك (401/402 عند الخلل). الحمولة
-    تُعالج في الذاكرة فقط ولا تُحفظ أبداً."""
+    stale_days اختياري. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla،
+    سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم وتتجاوز الرصيد المشترك
+    وحد الـ IP — السوق تحاسب مشتركها، تماماً كباقي أدوات البوابة.
+    بلا مفتاح: من الرصيد المشترك اليومي (500 للجميع معاً؛ عند النفاد
+    429). بمفتاح X-API-Key: خصم $2 من الرصيد المدفوع وتجاوز الرصيد
+    المشترك (401/402 عند الخلل). حدود الحمولة (5000 مدخل/2MB) تسري
+    على الجميع. الحمولة تُعالج في الذاكرة فقط ولا تُحفظ أبداً."""
     raw = await request.body()
     if len(raw) > MEMORY_WARD_MAX_BYTES:
         raise HTTPException(
@@ -4066,7 +4069,18 @@ async def memory_ward_scan(
                    "hosted scan — split the store or run the open local CLI")
     entries = memory_ward.entries_from_data(items, source="hosted-api")
 
-    if x_api_key:
+    # السوق الوكيلة أولاً (كباقي الأدوات): سر وكيل صحيح يعني أن السوق
+    # تحاسب المشترك، فلا خصم من البوابة ولا سحب من الرصيد المشترك
+    # ولا حد IP — وإلا استنزف مشتركو السوق الرصيد المجاني واصطدموا
+    # بحد الـ IP لأن طلباتهم الموكَّلة بلا مفتاح بوابة. سر خاطئ يعني
+    # via=None فيسقط الطلب على المسارين العاديين كما كان.
+    via = _marketplace_via(request)
+    if via:
+        billing_block = {"via": f"marketplace:{via}",
+                         "charged_cents": 0,
+                         "note": f"billed by {via}"}
+        pool = billing.memory_ward_pool_status()
+    elif x_api_key:
         row = _require_key(x_api_key)
         try:
             info = billing.charge_cents(
