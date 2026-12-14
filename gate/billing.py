@@ -461,12 +461,12 @@ def claim_memory_ward_scan(now: datetime | None = None) -> dict | None:
     بالسقف داخل SQL نفسه فلا يتجاوز الرصيد حدّه تحت التزامن."""
     day, resets_at = _pool_day(now)
     with _connect() as conn:
+        _execute(conn, "INSERT INTO memory_ward_pool (day, used) "
+                       "VALUES (?, 0) ON CONFLICT(day) DO NOTHING", (day,))
         row = _execute(
             conn,
-            "INSERT INTO memory_ward_pool (day, used) VALUES (?, 1) "
-            "ON CONFLICT(day) DO UPDATE SET used = used + 1 "
-            "WHERE memory_ward_pool.used < ? "
-            "RETURNING used",
+            "UPDATE memory_ward_pool SET used = used + 1 "
+            "WHERE day = ? AND used < ? RETURNING used",
             (day, MEMORY_WARD_POOL_DAILY)).fetchone()
     if row is None:
         return None
