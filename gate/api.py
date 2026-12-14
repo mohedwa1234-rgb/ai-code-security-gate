@@ -45,6 +45,11 @@ POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
   {api_key, tx_hash, ref?} — `ref` رمز شريك إحالة اختياري (عمولة 30%)
 GET  /billing/shared-keys -> المفاتيح المجانية المشتركة الخمسة (عامة،
   بلا مصادقة): كل مفتاح 200 فحص تتجدد كل 24 ساعة، بلا تراكم.
+POST /memory-ward/scan -> فحص سلامة ذاكرة وكيل مستضاف (MemoryWard):
+  بلا مفتاح من رصيد مشترك 500 فحص/يوم للجميع معاً (429 عند النفاد)،
+  وبمفتاح X-API-Key خصم $2 من الرصيد المدفوع وتجاوز الرصيد المشترك.
+  الحمولة في الذاكرة فقط ولا تُحفظ أبداً. GET /memory-ward/pool حالة
+  الرصيد اليومي (عامة).
 POST /billing/key/free -> متقاعد (410): المفاتيح المجانية بالبريد أُلغيت
   واستُبدلت بالمشتركة — أي بريد وهمي كان يأخذ مفتاحاً.
 POST /affiliate/create  (X-Admin-Token) {code, name, wallet?} -> شريك + رابط إحالته
@@ -74,7 +79,8 @@ from pydantic import BaseModel
 logger = logging.getLogger("gate.api")
 from . import (assurance, attest, billing, catalog_i18n, dashboard,
                detectors, fixer,
-               github_bot, jobs, mcp_firewall, mcp_shield, merges, oauth, pipelines,
+               github_bot, jobs, mcp_firewall, mcp_shield, memory_ward,
+               merges, oauth, pipelines,
                provenance, referrals, report, store, suite_b, suite_c,
                suite_common, suite_d, suite_e, suite_f, telemetry, tools)
 from .pipelines import run_pipeline
@@ -3967,6 +3973,156 @@ def shared_keys():
             "resets_at": billing.shared_resets_at(row),
         })
     return {"keys": keys}
+
+
+# ---- MemoryWard: تجربة مستضافة برصيد مشترك ----
+# فحص سلامة ذاكرة الوكيل (تسميم/تناقض/قدم/أسرار/تكرار/تلوث ذاتي).
+# التجربة المجانية رصيد واحد مشترك لكل المستخدمين معاً: 500 فحص
+# يومياً من الخادم، يتجدد عند منتصف الليل UTC، الأسبقية لمن يأتي
+# أولاً. الحمولة تُفحص في الذاكرة فقط ولا تُحفظ أبداً (لا حمولات ولا
+# نتائج — عدّاد اليوم فقط). المسار المدفوع: X-API-Key صالح برصيد
+# مدفوع كافٍ يُخصم منه 200 سنت ($2) ويتجاوز الرصيد المشترك؛ مفتاح
+# غير صالح 401 ورصيد غير كافٍ 402 — لا سقوط صامت على الرصيد المجاني.
+MEMORY_WARD_MAX_ENTRIES = 5000
+MEMORY_WARD_MAX_BYTES = 2_000_000
+MEMORY_WARD_IP_DAILY = 50
+_mw_ip_day: dict = {"day": "", "ips": {}}
+
+
+def _mw_ip_used(ip_hash: str, day: str) -> int:
+    if _mw_ip_day["day"] != day:
+        _mw_ip_day["day"] = day
+        _mw_ip_day["ips"] = {}
+    return _mw_ip_day["ips"].get(ip_hash, 0)
+
+
+def _mw_ip_bump(ip_hash: str, day: str) -> None:
+    if _mw_ip_day["day"] != day:
+        _mw_ip_day["day"] = day
+        _mw_ip_day["ips"] = {}
+    _mw_ip_day["ips"][ip_hash] = _mw_ip_day["ips"].get(ip_hash, 0) + 1
+
+
+@app.get("/memory-ward/pool")
+def memory_ward_pool():
+    """حالة رصيد MemoryWard التجريبي المشترك اليوم — عامة، بلا مصادقة:
+    حجم الرصيد، المستخدَم اليوم، المتبقي، وموعد التجديد (منتصف الليل
+    UTC)."""
+    status = billing.memory_ward_pool_status()
+    status["price_cents"] = billing.MEMORY_WARD_PRICE_CENTS
+    status["note"] = (
+        "Shared free trial pool for everyone combined, first come first "
+        "served, renews daily at UTC midnight. When it is exhausted the "
+        "open local CLI (github.com/mohedwa1234-rgb/memory-ward) still "
+        "works free, or pay $2/scan with an X-API-Key. Scan payloads are "
+        "processed in memory only and never stored.")
+    return status
+
+
+@app.post("/memory-ward/scan")
+async def memory_ward_scan(
+        request: Request,
+        x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """افحص ذاكرة وكيل مستضافاً: الجسم JSON — مصفوفة مدخلات، أو
+    {"entries": [...]}، أو {"results": [...]} بصيغة Mem0، مع
+    stale_days اختياري. بلا مفتاح: من الرصيد المشترك اليومي (500
+    للجميع معاً؛ عند النفاد 429). بمفتاح X-API-Key: خصم $2 من الرصيد
+    المدفوع وتجاوز الرصيد المشترك (401/402 عند الخلل). الحمولة
+    تُعالج في الذاكرة فقط ولا تُحفظ أبداً."""
+    raw = await request.body()
+    if len(raw) > MEMORY_WARD_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"payload too large: max {MEMORY_WARD_MAX_BYTES} bytes — "
+                   "split the memory store or run the open local CLI")
+    try:
+        data = json.loads(raw) if raw.strip() else None
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    stale_days = 180
+    items = None
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        for key in ("entries", "results", "memories"):
+            if isinstance(data.get(key), list):
+                items = data[key]
+                break
+        raw_stale = data.get("stale_days")
+        if isinstance(raw_stale, int) and not isinstance(raw_stale, bool):
+            stale_days = max(1, min(3650, raw_stale))
+    if items is None:
+        raise HTTPException(
+            status_code=400,
+            detail='send a JSON array of memory entries, or '
+                   '{"entries": [...]}, or Mem0-style {"results": [...]}')
+    if not items:
+        raise HTTPException(status_code=400,
+                            detail="no memory entries to scan")
+    if len(items) > MEMORY_WARD_MAX_ENTRIES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"too many entries: max {MEMORY_WARD_MAX_ENTRIES} per "
+                   "hosted scan — split the store or run the open local CLI")
+    entries = memory_ward.entries_from_data(items, source="hosted-api")
+
+    if x_api_key:
+        row = _require_key(x_api_key)
+        try:
+            info = billing.charge_cents(
+                row["id"], billing.MEMORY_WARD_PRICE_CENTS,
+                endpoint="memory-ward/scan")
+        except billing.InsufficientBalance as e:
+            raise HTTPException(status_code=402, detail={
+                "error": "insufficient paid balance for a hosted "
+                         "MemoryWard scan",
+                "price_cents": billing.MEMORY_WARD_PRICE_CENTS,
+                "balance_cents": e.balance_cents,
+                "note": "Hosted scans charge the paid balance only ($2); "
+                        "free scans do not cover them. Top up with USDC "
+                        "on Base via POST /billing/topup, or omit the "
+                        "X-API-Key to use the shared free daily pool.",
+            })
+        billing_block = {"via": "paid", **info}
+        pool = billing.memory_ward_pool_status()
+    else:
+        day = datetime.now(timezone.utc).date().isoformat()
+        ip_hash = _try_client_ip_hash(request)
+        if _mw_ip_used(ip_hash, day) >= MEMORY_WARD_IP_DAILY:
+            raise HTTPException(status_code=429, detail={
+                "error": "per-IP daily limit for the shared free pool "
+                         "reached",
+                "limit_per_ip_per_day": MEMORY_WARD_IP_DAILY,
+                "note": "Run the open local CLI free "
+                        "(github.com/mohedwa1234-rgb/memory-ward), or pay "
+                        "$2/scan with an X-API-Key.",
+            })
+        pool = billing.claim_memory_ward_scan()
+        if pool is None:
+            status = billing.memory_ward_pool_status()
+            raise HTTPException(status_code=429, detail={
+                "error": "the shared free daily pool is exhausted",
+                "pool_size": status["pool_size"],
+                "used_today": status["used_today"],
+                "remaining": 0,
+                "resets_at": status["resets_at"],
+                "note": "The pool is shared by everyone and renews at "
+                        "UTC midnight. The open local CLI still works "
+                        "free (github.com/mohedwa1234-rgb/memory-ward), "
+                        "or pay $2/scan with an X-API-Key.",
+            })
+        _mw_ip_bump(ip_hash, day)
+        billing_block = {"via": "shared-pool", "charged_cents": 0}
+
+    result = memory_ward.scan_entries(entries, source="hosted-api",
+                                      stale_days=stale_days)
+    out = result.to_dict()
+    out["pool"] = pool
+    out["billing"] = billing_block
+    out["privacy"] = ("Processed in memory only — payload and findings "
+                      "are never stored; only the daily pool counter is "
+                      "kept.")
+    return out
 
 
 @app.post("/billing/key/free")

@@ -169,6 +169,10 @@ CREATE TABLE IF NOT EXISTS free_key_claims (
     claim_day TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memory_ward_pool (
+    day TEXT PRIMARY KEY,
+    used INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # Postgres: نفس الجداول، مع SERIAL للمفاتيح الرقمية.
@@ -419,6 +423,57 @@ def list_shared_keys() -> list[dict]:
                 out.append(row)
         out.sort(key=lambda r: SHARED_FREE_NAMES.index(r["name"]))
         return out
+
+
+# ---- رصيد MemoryWard التجريبي المشترك ----
+# تجربة مستضافة مجانية: رصيد واحد مشترك لكل المستخدمين معاً (500 فحص
+# يومياً افتراضياً)، يتجدد عند منتصف الليل UTC، بلا تراكم. يُحفظ
+# العدّاد فقط (يوم + عدد) — حمولات الفحص ونتائجها لا تُحفظ أبداً.
+
+MEMORY_WARD_POOL_DAILY = int(os.environ.get("MEMORY_WARD_POOL_DAILY", "500"))
+MEMORY_WARD_PRICE_CENTS = int(os.environ.get("MEMORY_WARD_PRICE_CENTS", "200"))
+
+
+def _pool_day(now: datetime | None = None) -> tuple[str, str]:
+    """(يوم UTC الحالي ISO، لحظة التجديد التالية ISO)."""
+    now = now or datetime.now(timezone.utc)
+    day = now.date()
+    resets = datetime(day.year, day.month, day.day,
+                      tzinfo=timezone.utc) + timedelta(days=1)
+    return day.isoformat(), resets.isoformat()
+
+
+def memory_ward_pool_status(now: datetime | None = None) -> dict:
+    """حالة رصيد اليوم المشترك — قراءة فقط، بلا أي كتابة."""
+    day, resets_at = _pool_day(now)
+    with _connect() as conn:
+        row = _execute(conn, "SELECT used FROM memory_ward_pool "
+                             "WHERE day = ?", (day,)).fetchone()
+    used = int(row["used"]) if row else 0
+    return {"pool_size": MEMORY_WARD_POOL_DAILY, "used_today": used,
+            "remaining": max(0, MEMORY_WARD_POOL_DAILY - used),
+            "resets_at": resets_at, "day_utc": day}
+
+
+def claim_memory_ward_scan(now: datetime | None = None) -> dict | None:
+    """احجز فحصاً واحداً من رصيد اليوم المشترك ذرّياً. يرجع حالة
+    الرصيد بعد الحجز، أو None عند نفاد رصيد اليوم. الزيادة مشروطة
+    بالسقف داخل SQL نفسه فلا يتجاوز الرصيد حدّه تحت التزامن."""
+    day, resets_at = _pool_day(now)
+    with _connect() as conn:
+        row = _execute(
+            conn,
+            "INSERT INTO memory_ward_pool (day, used) VALUES (?, 1) "
+            "ON CONFLICT(day) DO UPDATE SET used = used + 1 "
+            "WHERE memory_ward_pool.used < ? "
+            "RETURNING used",
+            (day, MEMORY_WARD_POOL_DAILY)).fetchone()
+    if row is None:
+        return None
+    used = int(row["used"])
+    return {"pool_size": MEMORY_WARD_POOL_DAILY, "used_today": used,
+            "remaining": max(0, MEMORY_WARD_POOL_DAILY - used),
+            "resets_at": resets_at, "day_utc": day}
 
 
 def list_keys() -> list[dict]:
