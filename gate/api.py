@@ -494,6 +494,11 @@ def greet(name):
 
 <!--EXTRA_TOOLS-->
 
+<h2 id="pricing" data-i18n="pricingTitle">الأسعار — بعد انتهاء الفحوصات المجانية</h2>
+<p data-i18n="pricingIntro">خلصت فحوصاتك المجانية؟ لا تتوقف: اشحن 10 دولارات بـ USDC واحصل على 200 فحص (5 سنت للفحص، والحد الأدنى للشحن 1 دولار)، أو اختر خطة اشتراك شهرية.</p>
+<p data-i18n="pricingPlans"><b>Starter:</b> 10$/شهر (100$/سنة) • <b>Pro:</b> 40$/شهر (400$/سنة) • <b>Advanced:</b> 120$/شهر (1200$/سنة) — وكل خطة بتجربة مجانية 7 أيام.</p>
+<p data-i18n="pricingNote">الدفع بالبطاقة للاشتراكات يفتح قريباً؛ المتاح اليوم هو شحن USDC على شبكة Base من قسم الشراء أدناه — 10 دولارات تكفي 200 فحص.</p>
+
 <h2 data-i18n="buyTitle">اشترِ مفتاحك — ادفع واحصل عليه فوراً</h2>
 <p data-i18n="buyText">لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.</p>
 <div id="buySoon" style="display:none"><p data-i18n="buySoon">الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.</p></div>
@@ -638,8 +643,12 @@ const I18N = {
     brandPalette: 'ألوان شركتك (افصل بينها بفاصلة)',
     brandColors: 'الألوان المستخرجة (افصل بينها بفاصلة)',
     brandRegister: 'سجّل اللوحة (مجاناً)',
+    pricingTitle: 'الأسعار — بعد انتهاء الفحوصات المجانية',
+    pricingIntro: 'خلصت فحوصاتك المجانية؟ لا تتوقف: اشحن 10 دولارات بـ USDC واحصل على 200 فحص (5 سنت للفحص، والحد الأدنى للشحن 1 دولار)، أو اختر خطة اشتراك شهرية.',
+    pricingPlans: '<b>Starter:</b> 10$/شهر (100$/سنة) • <b>Pro:</b> 40$/شهر (400$/سنة) • <b>Advanced:</b> 120$/شهر (1200$/سنة) — وكل خطة بتجربة مجانية 7 أيام.',
+    pricingNote: 'الدفع بالبطاقة للاشتراكات يفتح قريباً؛ المتاح اليوم هو شحن USDC على شبكة Base من قسم الشراء أدناه — 10 دولارات تكفي 200 فحص.',
     buyTitle: 'اشترِ مفتاحك — ادفع واحصل عليه فوراً',
-    buyText: 'لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.',
+    buyText: 'لا مفتاح لديك بعد؟ ثلاث خطوات: أرسل USDC على شبكة Base إلى العنوان أدناه (الموصى به 10 دولارات = 200 فحص، والحد الأدنى 1 دولار)، الصق رقم العملية هنا، واحصل على مفتاحك ورصيدك فوراً — بدون انتظار وبدون مراسلة أحد.',
     buySoon: 'الشراء الذاتي يفتح قريباً — الدفع لم يُفعَّل بعد على هذه الخدمة.',
     buyTxPh: 'رقم العملية (tx hash) — 0x…',
     buyNamePh: 'اسمك (اختياري)',
@@ -671,7 +680,7 @@ const I18N = {
     tryTitle: 'جرّب الفحص — 5 فحوصات مجانية',
     tryText: 'الصق كوداً وافحصه فوراً — لديك 5 فحوصات تجريبية مجانية، وبعد انتهائها اشترِ مفتاحاً من القسم أدناه.',
     tryLeft: 'فحوصات مجانية متبقية: {n}',
-    tryDone: 'انتهت فحوصاتك المجانية — اشترِ مفتاحاً لمتابعة الفحص.',
+    tryDone: 'انتهت فحوصاتك المجانية — اشحن 10 دولارات واحصل على 200 فحص، أو راجع خطط الاشتراك في قسم الأسعار أدناه.',
     tryBuyLink: 'اشترِ مفتاحك',
     tryEmpty: 'الصق كوداً أولاً.',
     tryWorking: 'جارٍ الفحص…',
@@ -803,8 +812,12 @@ const I18N = {
     brandPalette: 'Your company colors (comma-separated)',
     brandColors: 'Extracted colors (comma-separated)',
     brandRegister: 'Register palette (free)',
+    pricingTitle: 'Pricing — when your free scans run out',
+    pricingIntro: 'Out of free scans? Do not stop: top up $10 in USDC for 200 scans ($0.05 per scan, $1 minimum top-up), or pick a monthly subscription plan.',
+    pricingPlans: '<b>Starter:</b> $10/mo ($100/yr) • <b>Pro:</b> $40/mo ($400/yr) • <b>Advanced:</b> $120/mo ($1,200/yr) — every plan with a 7-day free trial.',
+    pricingNote: 'Card checkout for subscriptions is opening soon; what works today is the USDC top-up on Base in the buy section below — $10 covers 200 scans.',
     buyTitle: 'Buy your key — pay and get it instantly',
-    buyText: 'No key yet? Three steps: send USDC on Base to the address below (minimum $1), paste the transaction hash here, and get your key and balance instantly — no waiting, no messaging anyone.',
+    buyText: 'No key yet? Three steps: send USDC on Base to the address below (recommended $10 = 200 scans, minimum $1), paste the transaction hash here, and get your key and balance instantly — no waiting, no messaging anyone.',
     buySoon: 'Self-service buying opens soon — payments are not enabled on this service yet.',
     buyTxPh: 'Transaction hash (tx hash) — 0x…',
     buyNamePh: 'Your name (optional)',
@@ -836,7 +849,7 @@ const I18N = {
     tryTitle: 'Try a scan — 5 free trial scans',
     tryText: 'Paste code and scan it instantly — you have 5 free trial scans; when they run out, buy a key from the section below.',
     tryLeft: 'Free trial scans left: {n}',
-    tryDone: 'Your free trial scans are used up — buy a key to keep scanning.',
+    tryDone: 'Your free trial scans are used up — top up $10 for 200 scans, or see the subscription plans in the pricing section below.',
     tryBuyLink: 'Buy your key',
     tryEmpty: 'Paste some code first.',
     tryWorking: 'Scanning…',
@@ -2161,7 +2174,8 @@ def scan_batch(payload: BatchIn, request: Request,
         raise HTTPException(status_code=402, detail={
             "error": "insufficient_balance",
             "message": ("Batch not scanned: balance cannot cover the whole batch. "
-                        "Top up USDC to continue."),
+                        "Top up $10 in USDC for 200 scans to continue — "
+                        "see " + billing.PRICING_URL),
             "required_cents": required,
             "available_cents": key_row["balance_cents"],
             "free_scans_left": free_left,
@@ -2169,6 +2183,7 @@ def scan_batch(payload: BatchIn, request: Request,
             "price_cents": billing.PRICE_PER_SCAN_CENTS,
             "pay": billing.payment_instructions(
                 key_row["balance_cents"], free_left)["pay"],
+            "upgrade": billing.upgrade_block(),
         })
 
     job_id = jobs.create_job(key_row["id"], "scan", len(to_scan))
@@ -2300,6 +2315,7 @@ def fix_batch(payload: BatchFixIn, request: Request,
                 "price_per_file_cents": price,
                 "file_count": n,
                 "pay": billing.payment_instructions(fresh["balance_cents"], 0)["pay"],
+                "upgrade": billing.upgrade_block(),
             })
 
     if via_proxy:

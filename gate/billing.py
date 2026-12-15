@@ -653,16 +653,55 @@ def _pay_block() -> dict:
     }
 
 
+# خطط الاشتراك المعلنة (كتالوج Paddle جاهز؛ الدفع بالبطاقة لم يُفعَّل بعد
+# بانتظار إكمال التحقق — لا ندّعي أنه يعمل). الشحن المتاح اليوم هو USDC.
+SUBSCRIPTION_PLANS = (
+    {"name": "Starter", "price_usd_month": 10, "price_usd_year": 100,
+     "trial_days": 7},
+    {"name": "Pro", "price_usd_month": 40, "price_usd_year": 400,
+     "trial_days": 7},
+    {"name": "Advanced", "price_usd_month": 120, "price_usd_year": 1200,
+     "trial_days": 7},
+)
+RECOMMENDED_TOPUP_USD = 10
+PRICING_URL = "https://ai-code-security-gate.onrender.com/#pricing"
+
+
+def upgrade_block() -> dict:
+    """كتلة التحويل في رسائل 402: الشحن الموصى به + خطط الاشتراك.
+
+    صادقة عن الحالة: شحن USDC يعمل اليوم ($10 = 200 فحص بسعر 5 سنت)،
+    وخطط الاشتراك بالبطاقة معلنة بأسعارها وتجربتها لكن دفعها لم يُفعَّل بعد.
+    """
+    scans = (RECOMMENDED_TOPUP_USD * 100) // PRICE_PER_SCAN_CENTS
+    return {
+        "recommended_topup": {
+            "usd": RECOMMENDED_TOPUP_USD,
+            "scans": scans,
+            "how": ("Top up $10 in USDC on Base (see pay block) for "
+                    f"{scans} scans at ${PRICE_PER_SCAN_CENTS / 100:.2f} "
+                    "per scan. Minimum top-up is $1."),
+        },
+        "subscription_plans": [dict(plan) for plan in SUBSCRIPTION_PLANS],
+        "subscription_note": ("Card subscription checkout is opening soon; "
+                              "USDC top-up above works today."),
+        "pricing_url": PRICING_URL,
+    }
+
+
 def payment_instructions(balance_cents: int = 0, free_scans_left: int = 0) -> dict:
-    # رسالة 402 الخاصة بالفحص — صياغتها ثابتة ولا تتغير.
     return {
         "error": "insufficient_balance",
-        "message": "No free scans left and balance is too low — top up USDC to continue.",
+        "message": ("No free scans left and balance is too low — top up "
+                    "$10 in USDC for 200 scans to continue, or see the "
+                    "subscription plans (Starter $10/mo, Pro $40/mo, "
+                    "Advanced $120/mo, 7-day trial) at " + PRICING_URL),
         "price_cents": PRICE_PER_SCAN_CENTS,
         "price_usd": PRICE_PER_SCAN_CENTS / 100,
         "balance_cents": balance_cents,
         "free_scans_left": free_scans_left,
         "pay": _pay_block(),
+        "upgrade": upgrade_block(),
     }
 
 
@@ -677,12 +716,16 @@ def tool_payment_instructions(tool_name: str, price_cents: int,
         "tool": tool_name,
         "message": (f"This tool ({tool_name}) costs {price_cents}¢ — your "
                     f"balance is {balance_cents}¢ and your free credit left "
-                    f"is {free_cents_left}¢. Top up USDC to continue."),
+                    f"is {free_cents_left}¢. Top up $10 in USDC for 200 "
+                    "scans to continue, or see the subscription plans "
+                    "(Starter $10/mo, Pro $40/mo, Advanced $120/mo, "
+                    "7-day trial) at " + PRICING_URL),
         "price_cents": price_cents,
         "price_usd": price_cents / 100,
         "balance_cents": balance_cents,
         "free_cents_left": free_cents_left,
         "pay": _pay_block(),
+        "upgrade": upgrade_block(),
     }
 
 
