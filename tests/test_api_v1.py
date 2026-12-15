@@ -56,9 +56,12 @@ def _headers(key):
 # ---------------------------------------------------------------------------
 
 def test_v1_tool_requires_key(client):
+    # Owner decision 2026-12-15: public tools work without a key.
     r = client.post("/api/v1/tools/delegation-chain",
                     json={"chain": ["a", "b"], "action": "read"})
-    assert r.status_code == 401
+    assert r.status_code == 200
+    assert r.json()["billing"]["charged_cents"] == 0
+    assert r.json()["billing"]["via"] == "keyless"
 
 
 def test_v1_tool_402_unfunded_key(client):
@@ -67,14 +70,19 @@ def test_v1_tool_402_unfunded_key(client):
     r = client.post("/api/v1/tools/delegation-chain",
                     json={"chain": ["a", "b"], "action": "read"},
                     headers=_headers(key))
-    assert r.status_code == 402
-    assert r.json()["detail"]["error"] == "insufficient_balance"
-    assert r.json()["detail"]["price_cents"] == 3
+    # Free on-site: no 402 even at zero balance.
+    assert r.status_code == 200
+    assert r.json()["billing"]["charged_cents"] == 0
 
 
 def test_v1_pipeline_requires_key(client):
-    r = client.post("/api/v1/pipelines/pipeline-zero-trust", json={})
-    assert r.status_code == 401
+    # Public pipelines are keyless too (valid payload -> 200, free).
+    r = client.post("/api/v1/pipelines/pipeline-zero-trust",
+                    json={"chain": ["a"], "action": "read",
+                          "agent_id": "a1", "claims": {"role": "dev"},
+                          "resource": "repo"})
+    assert r.status_code == 200
+    assert r.json()["billing"]["charged_cents"] == 0
 
 
 def test_v1_pipeline_402_unfunded_key(client):
@@ -85,8 +93,8 @@ def test_v1_pipeline_402_unfunded_key(client):
                           "agent_id": "a1", "claims": {"role": "dev"},
                           "resource": "repo"},
                     headers=_headers(key))
-    assert r.status_code == 402
-    assert r.json()["detail"]["price_cents"] == 8
+    assert r.status_code == 200
+    assert r.json()["billing"]["charged_cents"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -104,8 +112,8 @@ def test_v1_delegation_chain_group_b(client):
                          "artifact", "execution_time_ms", "billing"}
     assert body["status"] == "PASS"
     assert body["risk_score"] == 5
-    assert body["billing"]["charged_cents"] == 3
-    assert billing.verify_key(key)["balance_cents"] == 500 - 3
+    assert body["billing"]["charged_cents"] == 0  # free on-site
+    assert billing.verify_key(key)["balance_cents"] == 500
 
 
 def test_v1_supply_chain_group_c(client):
@@ -117,7 +125,7 @@ def test_v1_supply_chain_group_c(client):
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "PASS"
-    assert body["billing"]["charged_cents"] == 5
+    assert body["billing"]["charged_cents"] == 0  # free on-site
 
 
 def test_v1_semantic_gateway_group_d(client):
@@ -128,7 +136,7 @@ def test_v1_semantic_gateway_group_d(client):
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "PASS"
-    assert body["billing"]["charged_cents"] == 2
+    assert body["billing"]["charged_cents"] == 0  # free on-site
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +216,7 @@ def test_v1_pipeline_zero_trust_fail_fast_true(client):
     assert body["proof"]["steps_run"] == ["delegation-chain"]
     assert body["proof"]["stopped_at"] == "delegation-chain"
     assert body["proof"]["fail_fast"] is True
-    assert body["billing"]["charged_cents"] == 8
+    assert body["billing"]["charged_cents"] == 0  # free on-site
 
 
 def test_v1_pipeline_zero_trust_fail_fast_false(client):
@@ -224,7 +232,7 @@ def test_v1_pipeline_zero_trust_fail_fast_false(client):
                                           "dynamic-permissions"]
     assert body["proof"]["stopped_at"] is None
     assert body["proof"]["fail_fast"] is False
-    assert body["billing"]["charged_cents"] == 8
+    assert body["billing"]["charged_cents"] == 0  # free on-site
 
 
 # ---------------------------------------------------------------------------
@@ -238,9 +246,12 @@ def test_v1_list_tools(client):
     assert len(body["tools"]) == 41
     assert len(body["pipelines"]) == 5
     assert body["currency"] == "USDC on Base"
-    assert "Pipeline price = sum" in body["pricing_note"]
-    assert "free scans" in body["pricing_note"]
-    assert "spent first on scans, tools and pipelines" in body["pricing_note"]
+    assert "FREE" in body["pricing_note"]
+    assert "onsite_price_cents: 0" in body["pricing_note"]
+    public = [x for x in body["tools"] if x["id"] not in ("scan", "fix")]
+    assert all(x["free"] is True and x["onsite_price_cents"] == 0
+               for x in public)
+    assert all(p["free"] is True for p in body["pipelines"])
 
 
 def test_v1_list_pipelines(client):
@@ -328,5 +339,5 @@ def test_v1_tool_uses_free_pool_first(client, monkeypatch):
                     headers=_headers(key))
     assert r.status_code == 200
     assert r.json()["billing"]["charged_cents"] == 0
-    assert r.json()["billing"]["free_cents_left"] == 1000 - 3
+    assert r.json()["billing"]["free_cents_left"] == 1000  # untouched
     assert billing.verify_key(key)["balance_cents"] == 0

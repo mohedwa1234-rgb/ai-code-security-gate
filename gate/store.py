@@ -68,6 +68,15 @@ _register_premium_catalog()
 
 PIPELINE_CATALOG = pipelines.PIPELINE_CATALOG
 
+# Owner decision 2026-12-15: public tools/pipelines free on-site,
+# premium + scan/fix paid. price_cents stays the marketplace/reference
+# price; free/onsite_price_cents drive on-site display.
+for _entry in UNIFIED_CATALOG + PIPELINE_CATALOG:
+    _onsite = suite_common.onsite_charge_cents(
+        _entry["id"], int(_entry["price_cents"]))
+    _entry["onsite_price_cents"] = _onsite
+    _entry["free"] = _onsite == 0
+
 # Arabic descriptions for the landing page (English `description` stays
 # the canonical API/MCP text). Entries without a translation keep the
 # English description as fallback.
@@ -1214,15 +1223,15 @@ STORE_UI = {
     "ar": {
         "title": "🛠️ متجر أدوات الوكلاء",
         "subtitle": "41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — "
-                    "كل أداة مسار مستقل (POST /tools/... أو "
-                    "POST /api/v1/tools/...) وتُخصم من فحوصاتك المجانية أولاً "
-                    "(كل فحص مجاني يساوي 5 سنت) ثم من رصيد مفتاحك بالسنت. "
+                    "كل أداة عامة مسار مستقل (POST /tools/... أو "
+                    "POST /api/v1/tools/...) ومجانية عند الاستدعاء المباشر "
+                    "بمفتاحك — الأدوات المميزة والفحص والإصلاح مدفوعة. "
                     "طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) "
                     "تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق "
                     "تحاسب مشتركها.",
         "pipelinesTitle": "خطوط الأنابيب — 5 مسارات جاهزة",
         "pipelinesSubtitle": "كل خط أنابيب يشغّل أدواته الأعضاء بالترتيب على "
-                             "مفتاحك نفسه، بسعر واحد هو مجموع أسعارها. "
+                             "مفتاحك نفسه — مجاناً وبدون مفتاح. "
                              "fail_fast=true (الافتراضي) يوقف الخط عند أول "
                              "خطوة FAIL؛ وfail_fast=false يشغّل كل الخطوات "
                              "ويجمع كل النتائج.",
@@ -1268,16 +1277,16 @@ STORE_UI = {
         "title": "🛠️ Agent Tools Store",
         "subtitle": "41 agent tools on the same gate + 5 ready-made pipelines "
                     "— each tool is an independent route (POST /tools/... or "
-                    "POST /api/v1/tools/...) charged from your free scans "
-                    "first (each free scan is worth 5¢), then from your key "
-                    "balance in cents. Marketplace requests (RapidAPI/Zyla) "
+                    "POST /api/v1/tools/...) free with no key needed; "
+                    "premium tools, scan and fix require a paid key. "
+                    "Marketplace requests (RapidAPI/Zyla) "
                     "are accepted with the marketplace's shared secret and no "
                     "charge from the gate — the marketplace bills its "
                     "subscriber.",
         "pipelinesTitle": "Pipelines — 5 ready-made flows",
         "pipelinesSubtitle": "Each pipeline runs its member tools in order on "
-                             "your same key, for one price — the sum of their "
-                             "prices. fail_fast=true (the default) stops the "
+                             "your same key — free, no key needed. "
+                             "fail_fast=true (the default) stops the "
                              "pipeline at the first FAIL step; fail_fast=false "
                              "runs every step and collects all findings.",
         "homeLink": "← Home page",
@@ -1322,11 +1331,25 @@ STORE_UI = {
 
 
 def _price_badge(t: dict, lang: str = "ar") -> str:
-    if t["price_cents"] == 0:
-        return ("عمولة 1% عند التحرير" if lang == "ar"
-                else "1% commission on release")
+    if t.get("free"):
+        if t["price_cents"] == 0:  # escrow: commission is the price
+            return ("مجاني — عمولة 1% عند التحرير" if lang == "ar"
+                    else "Free — 1% commission on release")
+        return "مجاني" if lang == "ar" else "Free"
     return "%d¢ / %s" % (t["price_cents"],
                          "استدعاء" if lang == "ar" else "call")
+
+
+def _price_line(t: dict, c: dict, lang: str = "ar") -> str:
+    """On-site pricing line: free public tools say so (owner decision
+    2026-12-15); paid entries keep their written price line."""
+    if t.get("free"):
+        if t["price_cents"] == 0:  # escrow commission
+            return c["price_line"] if lang == "ar" else c["price_line_en"]
+        return ("مجاني على هذا الموقع — بدون مفتاح."
+                if lang == "ar" else
+                "Free for direct calls with your gate key on this site.")
+    return c["price_line"] if lang == "ar" else c["price_line_en"]
 
 
 def _card(t: dict, try_link: bool = True) -> str:
@@ -1386,7 +1409,7 @@ def _modal(t: dict, try_link: bool = True) -> str:
         + "<p data-tool-problem>" + html.escape(c["problem"]) + "</p>"
         + "<h4 data-i18n=\"howH\">كيف يعمل؟</h4><ol>" + steps + "</ol>"
         + "<h4 data-i18n=\"pricingH\">التسعير</h4>"
-        + "<p data-tool-price>" + html.escape(c["price_line"]) + "</p>"
+        + "<p data-tool-price>" + html.escape(_price_line(t, c)) + "</p>"
         + "<h4 data-i18n=\"mcpH\">مثال للـ MCP</h4>"
         + '<p><span data-i18n="mcpToolsLabel">أداة MCP:</span> ' + mcp_tools + "</p>"
         + '<pre class="mcp-config"></pre>'
@@ -1445,7 +1468,7 @@ html[dir="ltr"] .modal-box .close{left:auto;right:10px}
 #pdfPrintArea{display:none}
 @media print{body *{visibility:hidden!important}#pdfPrintArea{display:block!important;visibility:visible!important;position:absolute;top:0;left:0;width:100%}#pdfPrintArea *{visibility:visible!important}}</style></head><body>
 <div class="top"><h1 data-i18n="title">🛠️ متجر أدوات الوكلاء</h1><span><button class="lang" id="storeLangBtn" onclick="toggleStoreLang()">English 🌐</button> <a href="/" data-i18n="homeLink">← الصفحة الرئيسية</a></span></div>
-<p data-i18n="subtitle">41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — كل أداة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) وتُخصم من فحوصاتك المجانية أولاً (كل فحص مجاني يساوي 5 سنت) ثم من رصيد مفتاحك بالسنت. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p>
+<p data-i18n="subtitle">41 أداة للوكلاء على البوابة نفسها + 5 خطوط أنابيب جاهزة — كل أداة عامة مسار مستقل (POST /tools/... أو POST /api/v1/tools/...) ومجانية وبدون مفتاح — الأدوات المميزة والفحص والإصلاح تتطلب مفتاحاً مدفوعاً. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla) تُقبل بسر السوق المشترك وبلا خصم من البوابة — السوق تحاسب مشتركها.</p>
 <div class="keybox">
 <label for="storeKey" data-i18n="keyLabel">مفتاحك (X-API-Key) — يُستخدم في صناديق التجربة وكود تثبيت MCP</label>
 <input id="storeKey" type="password" placeholder="sk-gate-…" oninput="saveStoreKey()">
@@ -1646,7 +1669,8 @@ def _store_data() -> dict:
             "name_ar": t["name_ar"], "name_en": t["name_en"],
             "problem_ar": c["problem"], "problem_en": c["problem_en"],
             "steps_ar": c["steps"], "steps_en": c["steps_en"],
-            "price_ar": c["price_line"], "price_en": c["price_line_en"],
+            "price_ar": _price_line(t, c, "ar"),
+            "price_en": _price_line(t, c, "en"),
             "badge_ar": _price_badge(t, "ar"),
             "badge_en": _price_badge(t, "en"),
         }

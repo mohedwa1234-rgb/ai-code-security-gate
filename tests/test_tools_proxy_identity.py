@@ -257,13 +257,14 @@ def test_rapidapi_no_subscriber_key_falls_back_to_shared_marker(
 
 
 def test_rapidapi_subscriber_key_ignored_without_valid_proxy_secret(client):
-    # No proxy secret configured: a forged X-RapidAPI-Key header alone
-    # must not authenticate anything — the request falls through to the
-    # direct-key check and gets 401.
+    # A forged X-RapidAPI-Key header alone must not authenticate as
+    # that subscriber: public tools are keyless, so it runs as the
+    # anonymous keyless identity and sees none of the subscriber data.
     r = client.post("/tools/memory",
                     json={"project_id": "proj", "action": "retrieve"},
                     headers={"X-RapidAPI-Key": SUB_A})
-    assert r.status_code == 401
+    assert r.status_code == 200
+    assert r.json()["count"] == 0
     r = client.post("/tools/memory",
                     json={"project_id": "proj", "action": "retrieve"},
                     headers=_rapidapi_headers(SUB_A, secret="wrong-secret"))
@@ -303,22 +304,16 @@ def test_zyla_subscribers_share_one_namespace(client, zyla_secret):
 # ---------------------------------------------------------------------------
 
 def test_direct_key_behavior_unchanged(client):
-    # no key -> 401
+    # Public tools keyless + free on-site (owner decision 2026-12-15).
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"})
-    assert r.status_code == 401
-    # unfunded key -> 402 naming the tool and its price
+    assert r.status_code == 200
     key, _ = billing.create_key("unfunded-identity")
-    drain_free_pool(key)  # fresh keys get free scans that now cover tools
+    drain_free_pool(key)
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"},
                     headers={"X-API-Key": key})
-    assert r.status_code == 402
-    assert r.json()["detail"]["tool"] == "memory"
-    assert r.json()["detail"]["price_cents"] == 2
-    assert "free credit" in str(r.json()["detail"]).lower()
-    assert r.json()["detail"]["free_cents_left"] == 0
-    # funded key -> success, 2¢ deducted, usage under the key's own hash
+    assert r.status_code == 200  # no 402 for free public tools
     key = _funded_key(100)
     before = billing.verify_key(key)["balance_cents"]
     r = client.post("/tools/memory",
@@ -326,11 +321,10 @@ def test_direct_key_behavior_unchanged(client):
                           "memory_content": "direct note"},
                     headers={"X-API-Key": key})
     assert r.status_code == 200
-    assert r.json()["billing"]["charged_cents"] == 2
-    assert billing.verify_key(key)["balance_cents"] == before - 2
+    assert r.json()["billing"]["charged_cents"] == 0
+    assert billing.verify_key(key)["balance_cents"] == before
     h = billing.verify_key(key)["key_hash"]
     assert _usage_for(h, "memory")
-    # direct key cannot see a RapidAPI subscriber's memory
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"},
                     headers={"X-API-Key": key})

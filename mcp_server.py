@@ -249,6 +249,9 @@ def _mcp_charge_tool(row: dict, tool_name: str, cents: int):
     (info, None) أو (None, رسالة 402). رسالة 402 هنا بصياغة الأدوات
     نفسها (تسمّي الأداة وسعرها والرصيدين) — مثل REST تماماً، لا
     بصياغة الفحص."""
+    # Owner decision 2026-12-15: public tools/pipelines free on-site
+    # (incl. MCP with a gate key); premium stays paid.
+    cents = suite_common.onsite_charge_cents(tool_name, cents)
     try:
         info = billing.charge_tool(row["id"], cents,
                                    endpoint=f"tools/{tool_name}")
@@ -273,7 +276,7 @@ def _tool_json(payload: dict, info: dict | None = None) -> str:
 @mcp.tool(title="Prompt Security & PII Gate", annotations=_ann(False))
 def prompt_gate(text: str, api_key: str | None = None) -> str:
     """Redact PII/secrets from a prompt and block prompt-injection phrases.
-    Costs 1¢ per check. Returns sanitized_text, blocked, matched_phrase.
+    Free for direct calls with a gate key. Returns sanitized_text, blocked, matched_phrase.
 
     Args:
         text: The prompt text to check for PII, secrets, and
@@ -294,7 +297,7 @@ def prompt_gate(text: str, api_key: str | None = None) -> str:
 @mcp.tool(title="Store Agent Memory", annotations=_ann(False))
 def memory_store(project_id: str, memory_content: str,
                  api_key: str | None = None) -> str:
-    """Store a memory for a project (isolated per API key). Costs 2¢.
+    """Store a memory for a project (isolated per API key). Free for direct calls with a gate key.
 
     Args:
         project_id: The project this memory belongs to (memories are
@@ -319,7 +322,7 @@ def memory_store(project_id: str, memory_content: str,
 def memory_retrieve(project_id: str, query: str | None = None,
                     api_key: str | None = None) -> str:
     """Retrieve a project's memories for this key (newest first, max 20;
-    optional keyword filter). Costs 2¢.
+    optional keyword filter). Free for direct calls with a gate key.
 
     Args:
         project_id: The project whose memories to retrieve.
@@ -391,8 +394,7 @@ def escrow_release(escrow_id: int, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Check Media Provenance", annotations=_ann(False, open_world=True))
 def media_check(file_url: str, api_key: str | None = None) -> str:
-    """Check an image URL for a C2PA/JUMBF signature. Costs 5¢ on a
-    successful fetch. Only C2PA counts as authentic — EXIF alone never does.
+    """Check an image URL for a C2PA/JUMBF signature. Free for direct calls with a gate key. Only C2PA counts as authentic — EXIF alone never does.
 
     Args:
         file_url: The public URL of the image to check for a C2PA/JUMBF
@@ -417,7 +419,7 @@ def media_check(file_url: str, api_key: str | None = None) -> str:
 def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
                  api_key: str | None = None) -> str:
     """Acquire a DB-backed lock on a file path (TTL 1–3600s, default 300).
-    Costs 1¢ per attempt. Fails if another agent holds a live lock.
+    Free for direct calls with a gate key. Fails if another agent holds a live lock.
 
     Args:
         file_path: The file path to lock (shared across agents using this
@@ -444,7 +446,7 @@ def acquire_lock(file_path: str, agent_id: str, ttl_seconds: int = 300,
 def release_lock(file_path: str, agent_id: str,
                  api_key: str | None = None) -> str:
     """Release a lock — only the agent holding it can release it.
-    Costs 1¢ per attempt.
+    Free for direct calls with a gate key.
 
     Args:
         file_path: The file path whose lock to release.
@@ -467,7 +469,7 @@ def release_lock(file_path: str, agent_id: str,
 @mcp.tool(title="Create Behavior Proof", annotations=_ann(False))
 def create_proof(action_details: str, api_key: str | None = None) -> str:
     """Create a hash-chained SHA-256 proof of an agent action (chained to
-    the key's previous proof). Costs 2¢. Returns proof_hash + timestamp.
+    the key's previous proof). Free for direct calls with a gate key. Returns proof_hash + timestamp.
 
     Args:
         action_details: A description of the agent action to record in
@@ -513,7 +515,7 @@ def set_budget(agent_id: str, max_limit_cents: int,
 def spend_check(agent_id: str, amount_cents: int, reason: str = "",
                 api_key: str | None = None) -> str:
     """Authorize-only spend check against the agent's budget (no recording).
-    Costs 1¢ per attempt.
+    Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent whose budget to check.
@@ -538,7 +540,7 @@ def spend_check(agent_id: str, amount_cents: int, reason: str = "",
 def spend_record(agent_id: str, amount_cents: int, reason: str = "",
                  api_key: str | None = None) -> str:
     """Authorize AND record spending against the agent's budget.
-    Costs 1¢ per attempt.
+    Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent whose budget to check and record against.
@@ -563,7 +565,7 @@ def spend_record(agent_id: str, amount_cents: int, reason: str = "",
 def shadow_scan(log_text: str | None = None, file_url: str | None = None,
                 api_key: str | None = None) -> str:
     """Scan logs for unregistered API keys, LLM endpoint calls and unknown
-    external hosts. Costs 10¢. Give log_text or file_url (exactly one).
+    external hosts. Free for direct calls with a gate key. Give log_text or file_url (exactly one).
     Secret evidence is masked in the findings.
 
     Args:
@@ -619,7 +621,7 @@ def set_brand_palette(colors: list[str], api_key: str | None = None) -> str:
 @mcp.tool(title="Check Brand Colors", annotations=_ann(False))
 def brand_check(extracted_colors: list[str], api_key: str | None = None) -> str:
     """Score extracted colors against your registered palette (RGB distance
-    <= 30 counts as a match). Costs 2¢. Register a palette first with
+    <= 30 counts as a match). Free for direct calls with a gate key. Register a palette first with
     set_brand_palette.
 
     Args:
@@ -668,7 +670,7 @@ _SUITE_PIPELINE_PRICES: dict[str, int] = {
 
 @mcp.tool(title="Delegation Chain", annotations=_ann(False))
 def delegation_chain(chain: list[str], action: str, api_key: str | None = None) -> str:
-    """Validates a chain of delegated agents for an action; fails on cycles, duplicates or chains over 10 hops. Costs 3¢ per call.
+    """Validates a chain of delegated agents for an action; fails on cycles, duplicates or chains over 10 hops. Free for direct calls with a gate key.
 
     Args:
         chain: Ordered list of agent ids in the delegation chain.
@@ -693,7 +695,7 @@ def delegation_chain(chain: list[str], action: str, api_key: str | None = None) 
 
 @mcp.tool(title="Identity Source", annotations=_ann(False))
 def identity_source(agent_id: str, claims: dict, api_key: str | None = None) -> str:
-    """Builds a composite identity hash from an agent id and its claims. Costs 2¢ per call.
+    """Builds a composite identity hash from an agent id and its claims. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent whose identity is being established.
@@ -718,7 +720,7 @@ def identity_source(agent_id: str, claims: dict, api_key: str | None = None) -> 
 
 @mcp.tool(title="Dynamic Permissions", annotations=_ann(False))
 def dynamic_permissions(agent_id: str, resource: str, action: str, policy: dict | None = None, api_key: str | None = None) -> str:
-    """Checks an agent action against an allow/deny policy for a resource. Costs 3¢ per call.
+    """Checks an agent action against an allow/deny policy for a resource. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent requesting the action.
@@ -748,7 +750,7 @@ def dynamic_permissions(agent_id: str, resource: str, action: str, policy: dict 
 
 @mcp.tool(title="Ephemeral Credentials", annotations=_ann(False))
 def ephemeral_credentials(agent_id: str, scope: str, ttl_seconds: int | None = None, api_key: str | None = None) -> str:
-    """Issues a one-time short-lived credential, returned once and never stored. Costs 2¢ per call.
+    """Issues a one-time short-lived credential, returned once and never stored. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent the credential is issued for.
@@ -776,7 +778,7 @@ def ephemeral_credentials(agent_id: str, scope: str, ttl_seconds: int | None = N
 
 @mcp.tool(title="Auto Revocation", annotations=_ann(False))
 def auto_revocation(agent_id: str, reason: str, revoke_scopes: list[str] | None = None, api_key: str | None = None) -> str:
-    """Revokes agent scopes and records the revocation in the hash-chained audit log. Costs 3¢ per call.
+    """Revokes agent scopes and records the revocation in the hash-chained audit log. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent whose scopes are being revoked.
@@ -804,7 +806,7 @@ def auto_revocation(agent_id: str, reason: str, revoke_scopes: list[str] | None 
 
 @mcp.tool(title="Agent Passport", annotations=_ann(False))
 def passport_issue(agent_id: str, claims: dict, api_key: str | None = None) -> str:
-    """Mints a hash-chained, audit-logged passport for an agent from its claims. Costs 2¢ per call.
+    """Mints a hash-chained, audit-logged passport for an agent from its claims. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent the passport is issued for.
@@ -829,7 +831,7 @@ def passport_issue(agent_id: str, claims: dict, api_key: str | None = None) -> s
 
 @mcp.tool(title="Supply Chain Verifier", annotations=_ann(False))
 def supply_chain_verify(dependencies: list[str], known_vulns: list[str] | None = None, api_key: str | None = None) -> str:
-    """Checks dependencies against known vulnerabilities and flags floating versions. Costs 5¢ per call.
+    """Checks dependencies against known vulnerabilities and flags floating versions. Free for direct calls with a gate key.
 
     Args:
         dependencies: Dependencies as name@version strings.
@@ -855,7 +857,7 @@ def supply_chain_verify(dependencies: list[str], known_vulns: list[str] | None =
 
 @mcp.tool(title="Version Pinner", annotations=_ann(False))
 def version_pinner(dependencies: list[str], api_key: str | None = None) -> str:
-    """Pins floating dependency specs to exact versions. Costs 2¢ per call.
+    """Pins floating dependency specs to exact versions. Free for direct calls with a gate key.
 
     Args:
         dependencies: Dependencies as name@version strings.
@@ -878,7 +880,7 @@ def version_pinner(dependencies: list[str], api_key: str | None = None) -> str:
 
 @mcp.tool(title="Poisoned Tool Detector", annotations=_ann(False))
 def poisoned_tool_detect(tool_name: str, tool_description: str, tool_code: str | None = None, api_key: str | None = None) -> str:
-    """Scans a tool name, description and code for malicious or injection patterns. Costs 5¢ per call.
+    """Scans a tool name, description and code for malicious or injection patterns. Free for direct calls with a gate key.
 
     Args:
         tool_name: Name of the tool to inspect.
@@ -906,7 +908,7 @@ def poisoned_tool_detect(tool_name: str, tool_description: str, tool_code: str |
 
 @mcp.tool(title="Floating Dependencies Verifier", annotations=_ann(False))
 def floating_deps_verify(lockfile_text: str, api_key: str | None = None) -> str:
-    """Verifies a lockfile has no floating or unpinned dependencies. Costs 3¢ per call.
+    """Verifies a lockfile has no floating or unpinned dependencies. Free for direct calls with a gate key.
 
     Args:
         lockfile_text: Full text of the lockfile to verify.
@@ -929,7 +931,7 @@ def floating_deps_verify(lockfile_text: str, api_key: str | None = None) -> str:
 
 @mcp.tool(title="SBOM Pinner", annotations=_ann(False))
 def sbom_pinner(components: list[str], output_format: str | None = None, api_key: str | None = None) -> str:
-    """Builds a pinned software bill of materials in CycloneDX or SPDX format. Costs 3¢ per call.
+    """Builds a pinned software bill of materials in CycloneDX or SPDX format. Free for direct calls with a gate key.
 
     Args:
         components: Components as name@version strings.
@@ -955,7 +957,7 @@ def sbom_pinner(components: list[str], output_format: str | None = None, api_key
 
 @mcp.tool(title="Ghost Agent Detector", annotations=_ann(False))
 def ghost_agent_detect(log_text: str, registered_agents: list[str] | None = None, api_key: str | None = None) -> str:
-    """Finds unregistered agent identifiers in logs. Costs 10¢ per call.
+    """Finds unregistered agent identifiers in logs. Free for direct calls with a gate key.
 
     Args:
         log_text: Log text to search for agent identifiers.
@@ -981,7 +983,7 @@ def ghost_agent_detect(log_text: str, registered_agents: list[str] | None = None
 
 @mcp.tool(title="Semantic Gateway", annotations=_ann(False))
 def semantic_gateway(text: str, blocked_topics: list[str] | None = None, api_key: str | None = None) -> str:
-    """Blocks text containing forbidden topics, matched case-insensitively. Costs 2¢ per call.
+    """Blocks text containing forbidden topics, matched case-insensitively. Free for direct calls with a gate key.
 
     Args:
         text: The text to check for forbidden topics.
@@ -1007,7 +1009,7 @@ def semantic_gateway(text: str, blocked_topics: list[str] | None = None, api_key
 
 @mcp.tool(title="Taint Tracker", annotations=_ann(False))
 def taint_tracker(session_id: str, data_source: str, action: str, is_tainted: bool | None = None, api_key: str | None = None) -> str:
-    """Labels data sources as tainted or clean per session and checks a session's provenance. Costs 2¢ per call.
+    """Labels data sources as tainted or clean per session and checks a session's provenance. Free for direct calls with a gate key.
 
     Args:
         session_id: The session the data source belongs to.
@@ -1037,7 +1039,7 @@ def taint_tracker(session_id: str, data_source: str, action: str, is_tainted: bo
 
 @mcp.tool(title="Context Guard", annotations=_ann(False))
 def context_guard(session_id: str, content: str, api_key: str | None = None) -> str:
-    """Checks session taint and sanitizes content, blocking prompt injection and redacting secrets. Costs 2¢ per call.
+    """Checks session taint and sanitizes content, blocking prompt injection and redacting secrets. Free for direct calls with a gate key.
 
     Args:
         session_id: The session whose taint labels are checked.
@@ -1062,7 +1064,7 @@ def context_guard(session_id: str, content: str, api_key: str | None = None) -> 
 
 @mcp.tool(title="Actions Guard", annotations=_ann(False))
 def actions_guard(agent_id: str, actions: list[str], max_actions: int | None = None, window_minutes: int | None = None, api_key: str | None = None) -> str:
-    """Limits the number of actions in a single batch against a per-window cap. Costs 2¢ per call.
+    """Limits the number of actions in a single batch against a per-window cap. Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent whose batch of actions is guarded.
@@ -1093,7 +1095,7 @@ def actions_guard(agent_id: str, actions: list[str], max_actions: int | None = N
 
 @mcp.tool(title="Drift Detector", annotations=_ann(False))
 def drift_detector(baseline: str, current: str, api_key: str | None = None) -> str:
-    """Measures Jaccard similarity between a baseline and current text to detect drift. Costs 5¢ per call.
+    """Measures Jaccard similarity between a baseline and current text to detect drift. Free for direct calls with a gate key.
 
     Args:
         baseline: The baseline text to compare against.
@@ -1118,7 +1120,7 @@ def drift_detector(baseline: str, current: str, api_key: str | None = None) -> s
 
 @mcp.tool(title="Tools Orchestrator", annotations=_ann(False))
 def tools_orchestrator(steps: list[str], goal: str | None = None, api_key: str | None = None) -> str:
-    """Builds an ordered execution plan and total price for a list of tools without executing them. Costs 5¢ per call.
+    """Builds an ordered execution plan and total price for a list of tools without executing them. Free for direct calls with a gate key.
 
     Args:
         steps: Ordered list of tool ids to plan.
@@ -1144,7 +1146,7 @@ def tools_orchestrator(steps: list[str], goal: str | None = None, api_key: str |
 
 @mcp.tool(title="Bottleneck Analyzer", annotations=_ann(False))
 def bottleneck_analyzer(timings: list[dict], api_key: str | None = None) -> str:
-    """Finds the slowest step in a list of timings and its share of total time. Costs 3¢ per call.
+    """Finds the slowest step in a list of timings and its share of total time. Free for direct calls with a gate key.
 
     Args:
         timings: List of {'step': name, 'ms': duration} entries.
@@ -1167,7 +1169,7 @@ def bottleneck_analyzer(timings: list[dict], api_key: str | None = None) -> str:
 
 @mcp.tool(title="EU AI Act Logger", annotations=_ann(False))
 def eu_ai_act_log(agent_id: str, action: str, risk_class: str, api_key: str | None = None) -> str:
-    """Logs an agent action against its EU AI Act risk class and flags prohibited or high-risk use. Costs 2¢ per call.
+    """Logs an agent action against its EU AI Act risk class and flags prohibited or high-risk use. Free for direct calls with a gate key.
 
     Args:
         agent_id: The id of the agent performing the action.
@@ -1194,7 +1196,7 @@ def eu_ai_act_log(agent_id: str, action: str, risk_class: str, api_key: str | No
 
 @mcp.tool(title="ACP Compliance Checker", annotations=_ann(False))
 def acp_compliance(manifest: dict, api_key: str | None = None) -> str:
-    """Validates an Agent Communication Protocol manifest against its required fields. Costs 3¢ per call.
+    """Validates an Agent Communication Protocol manifest against its required fields. Free for direct calls with a gate key.
 
     Args:
         manifest: The Agent Communication Protocol manifest to validate.
@@ -1217,7 +1219,7 @@ def acp_compliance(manifest: dict, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Commerce Compliance Checker", annotations=_ann(False))
 def commerce_compliance(transaction: dict, api_key: str | None = None) -> str:
-    """Checks a transaction amount, currency and region against sanctions and review thresholds. Costs 3¢ per call.
+    """Checks a transaction amount, currency and region against sanctions and review thresholds. Free for direct calls with a gate key.
 
     Args:
         transaction: The transaction to check, with amount_cents, currency and region.
@@ -1240,7 +1242,7 @@ def commerce_compliance(transaction: dict, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Secrets Redaction", annotations=_ann(False))
 def secrets_redaction(text: str, api_key: str | None = None) -> str:
-    """Redacts secrets and PII from text and blocks prompt-injection phrases before storage. Costs 1¢ per call.
+    """Redacts secrets and PII from text and blocks prompt-injection phrases before storage. Free for direct calls with a gate key.
 
     Args:
         text: The text to redact secrets and PII from.
@@ -1263,7 +1265,7 @@ def secrets_redaction(text: str, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Tools Recommender", annotations=_ann(False))
 def tools_recommender(task_description: str, api_key: str | None = None) -> str:
-    """Recommends the best tools for a task from keyword matches across all 41 tools. Costs 2¢ per call.
+    """Recommends the best tools for a task from keyword matches across all 41 tools. Free for direct calls with a gate key.
 
     Args:
         task_description: A plain-language description of the task to recommend tools for.
@@ -1286,7 +1288,7 @@ def tools_recommender(task_description: str, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Root Cause Analyzer", annotations=_ann(False))
 def root_cause_analyze(incident_text: str, logs: str | None = None, api_key: str | None = None) -> str:
-    """Extracts error signatures from incident text and logs and ranks the likely causes. Costs 5¢ per call.
+    """Extracts error signatures from incident text and logs and ranks the likely causes. Free for direct calls with a gate key.
 
     Args:
         incident_text: The incident report text to analyze.
@@ -1312,7 +1314,7 @@ def root_cause_analyze(incident_text: str, logs: str | None = None, api_key: str
 
 @mcp.tool(title="Attack Simulator", annotations=_ann(False))
 def attack_simulator(target_description: str, attack_type: str, api_key: str | None = None) -> str:
-    """Generates a SIMULATED attack scenario in text only — no request is sent and the target is never touched. Costs 5¢ per call.
+    """Generates a SIMULATED attack scenario in text only — no request is sent and the target is never touched. Free for direct calls with a gate key.
 
     Args:
         target_description: A text description of the target system.
@@ -1337,7 +1339,7 @@ def attack_simulator(target_description: str, attack_type: str, api_key: str | N
 
 @mcp.tool(title="Red Team Coordinator", annotations=_ann(False))
 def red_team_coordinate(objective: str, rounds: int | None = None, api_key: str | None = None) -> str:
-    """Produces a SIMULATED red-team coordination plan — a plan only, no attack is executed. Costs 5¢ per call.
+    """Produces a SIMULATED red-team coordination plan — a plan only, no attack is executed. Free for direct calls with a gate key.
 
     Args:
         objective: The red-team exercise objective to plan for.
@@ -1363,7 +1365,7 @@ def red_team_coordinate(objective: str, rounds: int | None = None, api_key: str 
 
 @mcp.tool(title="Log Redactor", annotations=_ann(False))
 def log_redactor(log_text: str, api_key: str | None = None) -> str:
-    """Redacts secrets and PII from a log; blocks logs that contain a prompt-injection phrase. Costs 1¢ per call.
+    """Redacts secrets and PII from a log; blocks logs that contain a prompt-injection phrase. Free for direct calls with a gate key.
 
     Args:
         log_text: The log text to redact secrets and PII from.
@@ -1386,7 +1388,7 @@ def log_redactor(log_text: str, api_key: str | None = None) -> str:
 
 @mcp.tool(title="Intent Evaluator", annotations=_ann(False))
 def intent_evaluator(action_description: str, declared_intent: str, api_key: str | None = None) -> str:
-    """Compares an agent action against its declared intent by token overlap and flags dangerous verbs. Costs 3¢ per call.
+    """Compares an agent action against its declared intent by token overlap and flags dangerous verbs. Free for direct calls with a gate key.
 
     Args:
         action_description: A text description of the action the agent took.
@@ -1411,7 +1413,7 @@ def intent_evaluator(action_description: str, declared_intent: str, api_key: str
 
 @mcp.tool(title="Payment Simulator", annotations=_ann(False))
 def payment_simulator(amount_cents: int, currency: str | None = None, scenario: str | None = None, api_key: str | None = None) -> str:
-    """Simulates a payment outcome (SIMULATED — no real funds move and no on-chain transaction is made). Costs 2¢ per call.
+    """Simulates a payment outcome (SIMULATED — no real funds move and no on-chain transaction is made). Free for direct calls with a gate key.
 
     Args:
         amount_cents: The simulated payment amount in cents.
@@ -1440,7 +1442,7 @@ def payment_simulator(amount_cents: int, currency: str | None = None, scenario: 
 
 @mcp.tool(title="Zero-Trust Pipeline", annotations=_ann(False))
 def pipeline_zero_trust(chain: list[str], action: str, agent_id: str, claims: dict, resource: str, policy: dict | None = None, fail_fast: bool = True, api_key: str | None = None) -> str:
-    """Validates the delegation chain, establishes the agent identity and checks the action against the resource policy, in that order. Price 8 cents (delegation-chain 3 + identity-source 2 + dynamic-permissions 3). Costs 8¢ per run.
+    """Validates the delegation chain, establishes the agent identity and checks the action against the resource policy, in that order. Price 8 cents (delegation-chain 3 + identity-source 2 + dynamic-permissions 3). Free for direct calls with a gate key.
 
     Args:
         chain: Ordered list of agent ids in the delegation chain.
@@ -1475,7 +1477,7 @@ def pipeline_zero_trust(chain: list[str], action: str, agent_id: str, claims: di
 
 @mcp.tool(title="Supply Chain Pipeline", annotations=_ann(False))
 def pipeline_supply_chain(dependencies: list[str], tool_name: str, tool_description: str, known_vulns: list[str] | None = None, tool_code: str | None = None, fail_fast: bool = True, api_key: str | None = None) -> str:
-    """Verifies dependencies against known vulnerabilities, pins their versions and scans the tool definition for poisoning, in that order. Price 12 cents (supply-chain 5 + version-pinner 2 + poisoned-tool 5). Costs 12¢ per run.
+    """Verifies dependencies against known vulnerabilities, pins their versions and scans the tool definition for poisoning, in that order. Price 12 cents (supply-chain 5 + version-pinner 2 + poisoned-tool 5). Free for direct calls with a gate key.
 
     Args:
         dependencies: Dependencies as name@version strings.
@@ -1509,7 +1511,7 @@ def pipeline_supply_chain(dependencies: list[str], tool_name: str, tool_descript
 
 @mcp.tool(title="Contextual Firewall Pipeline", annotations=_ann(False))
 def pipeline_contextual_firewall(text: str, session_id: str, data_source: str, agent_id: str, actions: list[str], blocked_topics: list[str] | None = None, max_actions: int | None = None, fail_fast: bool = True, api_key: str | None = None) -> str:
-    """Blocks forbidden topics in the text, checks the session's taint labels and guards the batch of actions against its limit, in that order. Price 6 cents (semantic-gateway 2 + taint-tracker 2 + actions-guard 2). Costs 6¢ per run.
+    """Blocks forbidden topics in the text, checks the session's taint labels and guards the batch of actions against its limit, in that order. Price 6 cents (semantic-gateway 2 + taint-tracker 2 + actions-guard 2). Free for direct calls with a gate key.
 
     Args:
         text: The text to check for forbidden topics.
@@ -1547,7 +1549,7 @@ def pipeline_contextual_firewall(text: str, session_id: str, data_source: str, a
 
 @mcp.tool(title="Compliance Pipeline", annotations=_ann(False))
 def pipeline_compliance(agent_id: str, action: str, risk_class: str, action_details: str, text: str, fail_fast: bool = True, api_key: str | None = None) -> str:
-    """Logs the action under the EU AI Act, mints a hash-chained behavior proof and redacts secrets and PII from the text, in that order. Price 5 cents (eu-ai-act-log 2 + proof 2 + secrets-redaction 1). Costs 5¢ per run.
+    """Logs the action under the EU AI Act, mints a hash-chained behavior proof and redacts secrets and PII from the text, in that order. Price 5 cents (eu-ai-act-log 2 + proof 2 + secrets-redaction 1). Free for direct calls with a gate key.
 
     Args:
         agent_id: The agent performing the logged action.
@@ -1579,7 +1581,7 @@ def pipeline_compliance(agent_id: str, action: str, risk_class: str, action_deta
 
 @mcp.tool(title="Red Team Pipeline", annotations=_ann(False))
 def pipeline_red_team(target_description: str, attack_type: str, objective: str, action_description: str, declared_intent: str, rounds: int | None = None, fail_fast: bool = True, api_key: str | None = None) -> str:
-    """SIMULATED: generates an attack scenario for the target, builds a red-team coordination plan for the objective and evaluates the action against its declared intent, in that order. Price 13 cents (attack-simulator 5 + red-team 5 + intent-evaluator 3). Costs 13¢ per run.
+    """SIMULATED: generates an attack scenario for the target, builds a red-team coordination plan for the objective and evaluates the action against its declared intent, in that order. Price 13 cents (attack-simulator 5 + red-team 5 + intent-evaluator 3). Free for direct calls with a gate key.
 
     Args:
         target_description: A text description of the target system.

@@ -305,12 +305,13 @@ def test_tools_catalog_lists_unified_41(client):
         "pipeline-zero-trust", "pipeline-supply-chain",
         "pipeline-contextual-firewall", "pipeline-compliance",
         "pipeline-red-team"}
-    assert "Pipeline price = sum" in body["pricing_note"]
+    assert "FREE" in body["pricing_note"]
 
 
 def test_prompt_gate_requires_key(client):
+    # Public tools are keyless on-site (owner decision 2026-12-15).
     r = client.post("/tools/prompt-gate", json={"text": "hello"})
-    assert r.status_code == 401
+    assert r.status_code == 200
 
 
 def test_prompt_gate_402_unfunded_key(client):
@@ -318,9 +319,7 @@ def test_prompt_gate_402_unfunded_key(client):
     drain_free_pool(key)  # fresh keys get free scans that now cover tools
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers={"X-API-Key": key})
-    assert r.status_code == 402
-    assert r.json()["detail"]["error"] == "insufficient_balance"
-    assert r.json()["detail"]["price_cents"] == 1
+    assert r.status_code == 200  # free: no 402 at zero balance
 
 
 def test_prompt_gate_success_deducts_and_logs_usage(client):
@@ -335,10 +334,10 @@ def test_prompt_gate_success_deducts_and_logs_usage(client):
     # الرد بلا كتلة billing (شرط Zyla للقائمة 16215)؛ الخصم يُثبَت
     # من الرصيد وسجل الاستخدام لا من الرد.
     assert "billing" not in body
-    assert billing.verify_key(key)["balance_cents"] == 99
+    assert billing.verify_key(key)["balance_cents"] == 100  # free
     rows = tools.list_usage(_key_hash(key))
     assert len(rows) == 1
-    assert rows[0]["tool"] == "prompt-gate" and rows[0]["price_cents"] == 1
+    assert rows[0]["tool"] == "prompt-gate" and rows[0]["price_cents"] == 0
 
 
 def test_tools_usage_endpoint_is_key_scoped_and_free(client):
@@ -353,7 +352,7 @@ def test_tools_usage_endpoint_is_key_scoped_and_free(client):
     r = client.get("/tools/usage")
     assert r.status_code == 401
     # usage listing itself did not charge
-    assert billing.verify_key(key)["balance_cents"] == 99
+    assert billing.verify_key(key)["balance_cents"] == 100  # free
 
 
 def test_memory_api_isolated_between_keys(client):
@@ -413,7 +412,7 @@ def test_brand_api_requires_palette_first(client):
                     headers={"X-API-Key": key})
     assert r.status_code == 200
     assert r.json()["compliance_score"] == 50
-    assert r.json()["billing"]["charged_cents"] == 2
+    assert r.json()["billing"]["charged_cents"] == 0  # free on-site
 
 
 def test_budget_endpoint_is_free_and_spend_metered(client):
@@ -429,7 +428,7 @@ def test_budget_endpoint_is_free_and_spend_metered(client):
                     headers={"X-API-Key": key})
     assert r.status_code == 200
     assert r.json()["authorized"] is False
-    assert r.json()["billing"]["charged_cents"] == 1
+    assert r.json()["billing"]["charged_cents"] == 0  # free on-site
     r = client.post("/tools/spend",
                     json={"agent_id": "a1", "amount_cents": 40,
                           "reason": "api", "action": "spend"},
@@ -452,7 +451,7 @@ def test_locks_and_proof_api(client):
                     headers={"X-API-Key": key})
     assert r.status_code == 200
     assert len(r.json()["proof_hash"]) == 64
-    assert r.json()["billing"]["charged_cents"] == 2
+    assert r.json()["billing"]["charged_cents"] == 0  # free on-site
 
 
 def test_shadow_api_and_media_check_bad_url(client):
@@ -463,7 +462,7 @@ def test_shadow_api_and_media_check_bad_url(client):
     assert r.status_code == 200
     assert r.json()["findings_count"] == 1
     assert r.json()["findings"][0]["type"] == "llm_endpoint"
-    assert r.json()["billing"]["charged_cents"] == 10
+    assert r.json()["billing"]["charged_cents"] == 0  # free on-site
     # unreachable URL -> 502 and no charge
     before = billing.verify_key(key)["balance_cents"]
     r = client.post("/tools/media-check",
@@ -499,8 +498,8 @@ def test_mcp_prompt_gate_tool():
     text = result.content[0].text
     payload = json.loads(text[:text.rindex("}") + 1])  # JSON first, [paid] line after
     assert payload["blocked"] is True
-    assert "[paid] charged $0.01" in text
-    assert billing.verify_key(key)["balance_cents"] == 99
+    assert "[paid] charged $0.00" in text  # free on-site
+    assert billing.verify_key(key)["balance_cents"] == 100  # free
 
 
 def test_mcp_prompt_gate_requires_key():

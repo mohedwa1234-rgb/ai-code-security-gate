@@ -131,7 +131,7 @@ def test_header_only_auth_prompt_gate_http(client):
         extra_headers={"X-API-Key": key})
     assert "[REDACTED]" in text
     assert "blocked" in text
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_header_beats_wrong_argument_http(client):
@@ -141,7 +141,7 @@ def test_header_beats_wrong_argument_http(client):
         "prompt_gate",
         {"text": "hello", "api_key": "sk-gate-nope"},
         extra_headers={"X-API-Key": key})
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
     assert "Invalid API key" not in text
 
 
@@ -165,14 +165,14 @@ def test_argument_auth_still_works():
     key = _funded_key()
     text = _tool_text(_call_in_memory(
         "prompt_gate", {"text": "hello", "api_key": key}))
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_env_fallback_still_works(monkeypatch):
     key = _funded_key()
     monkeypatch.setenv("GATE_API_KEY", key)
     text = _tool_text(_call_in_memory("prompt_gate", {"text": "hello"}))
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_neither_key_nor_env_returns_key_required():
@@ -190,29 +190,22 @@ def test_wrong_argument_key_is_invalid():
 # ---- FIX 2: per-tool MCP 402 wording ----
 
 def test_mcp_402_for_1c_tool_names_tool_and_price():
-    key, _ = billing.create_key("mcp-auth-test")  # unfunded: balance 0
-    drain_free_pool(key)  # fresh keys get free scans that now cover tools
+    # Public tools are free on-site (incl. MCP): unfunded key succeeds.
+    key, _ = billing.create_key("mcp-auth-test")
+    drain_free_pool(key)
     text = _tool_text(_call_in_memory(
         "prompt_gate", {"text": "hello", "api_key": key}))
-    assert "Payment required" in text
-    assert "prompt-gate" in text
-    assert "1¢" in text
-    assert '"price_cents": 1' in text
-    assert "free credit" in text.lower()
-    assert '"free_cents_left": 0' in text
+    assert "Payment required" not in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_mcp_402_for_10c_tool_names_tool_and_price():
-    key, _ = billing.create_key("mcp-auth-test")  # unfunded: balance 0
-    drain_free_pool(key)  # fresh keys get free scans that now cover tools
+    key, _ = billing.create_key("mcp-auth-test")
+    drain_free_pool(key)
     text = _tool_text(_call_in_memory(
         "shadow_scan", {"log_text": "hello", "api_key": key}))
-    assert "Payment required" in text
-    assert "shadow" in text
-    assert "10¢" in text
-    assert '"price_cents": 10' in text
-    assert "free credit" in text.lower()
-    assert '"free_cents_left": 0' in text
+    assert "Payment required" not in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_mcp_scan_402_keeps_scan_wording():

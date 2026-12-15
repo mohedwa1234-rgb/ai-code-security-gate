@@ -457,7 +457,7 @@ def test_bearer_token_runs_a_paid_tool(client):
         "prompt_gate", {"text": "reach me at a@b.com"},
         extra_headers={"Authorization": f"Bearer {tok['access_token']}"})
     assert "[REDACTED]" in text
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_bad_bearer_token_needs_key(client):
@@ -475,7 +475,7 @@ def test_valid_header_beats_bad_bearer(client):
         "prompt_gate", {"text": "hello"},
         extra_headers={"X-API-Key": key,
                        "Authorization": "Bearer gate_at_nope"})
-    assert "[paid] charged $0.01" in text
+    assert "[paid] charged $0.00" in text
 
 
 def test_bad_header_is_still_invalid_even_with_valid_bearer(client):

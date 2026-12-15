@@ -351,6 +351,33 @@ def register_tool(spec: dict) -> dict:
 
 _PREMIUM_STATE: dict = {"loaded": False, "module": None}
 
+# Owner pricing decision 2026-12-15: the 41 public tools + 5 pipelines
+# are FREE when called directly on the site/API with a gate key;
+# premium (private package) tools stay paid; core scan and fix cycles
+# stay paid; marketplace (RapidAPI/Zyla) calls are unchanged (billed by
+# the marketplace, never charged here). Spec price_cents values stay as
+# the marketplace/reference price — on-site charging goes through
+# onsite_charge_cents() below, never through the raw spec price.
+PREMIUM_TOOL_IDS: set = set()
+# Ids that always charge on-site even though they are not premium:
+# scan/fix are the paid core; mcp-firewall is a paid inspection
+# service; "merge" carries a precomputed price (scan/fix members
+# only — see gate/merges.py merge_price).
+PAID_ALWAYS_IDS = frozenset({"scan", "fix", "mcp-firewall", "merge"})
+
+
+def is_premium_tool(tool_id: str) -> bool:
+    return tool_id in PREMIUM_TOOL_IDS
+
+
+def onsite_charge_cents(tool_id: str, spec_price_cents: int) -> int:
+    """Cents to charge a direct (gate-key) caller on-site: the spec
+    price for premium and paid-always ids, 0 for public tools and
+    pipelines (owner decision 2026-12-15)."""
+    if tool_id in PAID_ALWAYS_IDS or tool_id in PREMIUM_TOOL_IDS:
+        return int(spec_price_cents)
+    return 0
+
 
 def load_premium_tools():
     """Import the optional premium package and register its tools.
@@ -375,5 +402,7 @@ def load_premium_tools():
               file=sys.stderr)
         _PREMIUM_STATE["module"] = None
         return None
+    PREMIUM_TOOL_IDS.update(
+        spec["id"] for spec in getattr(premium, "TOOL_SPECS", []))
     _PREMIUM_STATE["module"] = premium
     return premium

@@ -63,8 +63,10 @@ for _mod in (suite_b, suite_c, suite_d, suite_e, suite_f):
 
 
 def merge_price(tool_ids: list[str]) -> int:
-    """Sum of the member tools' catalog prices (cents)."""
-    return sum(PRICE_BY_ID[t] for t in tool_ids)
+    """On-site merge price (cents). Owner decision 2026-12-15: public
+    tools are free for direct calls, so only the paid core members
+    (scan 5¢, fix 25¢) contribute; PRICE_BY_ID keeps reference prices."""
+    return sum(PRICE_BY_ID[t] for t in tool_ids if t in ("scan", "fix"))
 
 
 # ---------------------------------------------------------------------------

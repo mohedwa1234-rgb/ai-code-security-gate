@@ -118,7 +118,8 @@ def test_create_merge_price_is_sum(client):
     merge = _make_merge(
         client, key, tool_ids=["delegation-chain", "identity-source",
                                "scan", "fix"])
-    assert merge["price_cents"] == 3 + 2 + 5 + 25
+    # Public tools free on-site; only scan+fix members price the merge.
+    assert merge["price_cents"] == 5 + 25
     assert merge["tool_ids"] == ["delegation-chain", "identity-source",
                                  "scan", "fix"]
 
@@ -168,7 +169,8 @@ def test_delete_unlinks_only_my_merge(client):
 def test_run_merge_402_unfunded_key(client):
     key, _ = billing.create_key("merges-unfunded")
     drain_free_pool(key)  # fresh keys get free scans that now cover tools
-    merge = _make_merge(client, key)
+    # A merge with a paid core member (scan) still 402s unfunded.
+    merge = _make_merge(client, key, tool_ids=["scan"])
     r = client.post(f"/api/v1/merges/{merge['id']}/run", json={},
                     headers=_headers(key))
     assert r.status_code == 402
@@ -192,9 +194,9 @@ def test_run_merge_charges_exact_sum_once(client):
     assert d["proof"]["steps_run"] == ["delegation-chain",
                                        "identity-source"]
     assert d["proof"]["stopped_at"] is None
-    assert d["billing"]["charged_cents"] == 5
+    assert d["billing"]["charged_cents"] == 0  # public merge is free
     after = billing.balance_info(billing.verify_key(key))["balance_cents"]
-    assert before - after == 5
+    assert before - after == 0
 
 
 def test_run_merge_fail_fast_stops_at_first_fail(client):

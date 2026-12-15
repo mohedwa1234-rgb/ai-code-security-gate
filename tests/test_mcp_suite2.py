@@ -105,8 +105,8 @@ def test_mcp_delegation_chain_charges_and_returns_std_output():
     payload = json.loads(text[:text.rindex("}") + 1])
     assert payload["status"] == "PASS"
     assert payload["risk_score"] == 5
-    assert "[paid] charged $0.03" in text
-    assert billing.verify_key(key)["balance_cents"] == 97
+    assert "[paid] charged $0.00" in text
+    assert billing.verify_key(key)["balance_cents"] == 100  # free
 
 
 def test_mcp_pipeline_zero_trust_charges_once():
@@ -130,5 +130,5 @@ def test_mcp_pipeline_zero_trust_charges_once():
     assert payload["proof"]["steps_run"] == ["delegation-chain",
                                              "identity-source",
                                              "dynamic-permissions"]
-    assert "[paid] charged $0.08" in text
-    assert billing.verify_key(key)["balance_cents"] == 92
+    assert "[paid] charged $0.00" in text
+    assert billing.verify_key(key)["balance_cents"] == 100  # free

@@ -240,7 +240,7 @@ def test_proxied_wrong_secret_rejected(client, proxy_secret, tool_id):
     r = client.post(f"/tools/{tool_id}", json=PAYLOADS[tool_id],
                     headers=_rapidapi_headers("not-the-secret"))
     assert r.status_code == 401
-    assert r.json()["detail"] == "invalid API key"
+    assert r.json()["detail"] == "invalid marketplace secret"
 
 
 def test_proxied_wrong_zyla_secret_rejected(client, zyla_secret):
@@ -265,29 +265,23 @@ def test_proxied_no_secret_env_rejected(client, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_direct_key_401_402_and_success_unchanged(client):
-    # no key -> 401
+    # Public tools are keyless + free on-site (owner decision 2026-12-15).
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"})
-    assert r.status_code == 401
-    # unfunded key -> 402 naming the tool and its price
+    assert r.status_code == 200
     key, _ = billing.create_key("unfunded")
-    drain_free_pool(key)  # fresh keys get free scans that now cover tools
+    drain_free_pool(key)
     r = client.post("/tools/memory",
                     json={"project_id": "p", "action": "retrieve"},
                     headers={"X-API-Key": key})
-    assert r.status_code == 402
-    assert r.json()["detail"]["tool"] == "memory"
-    assert r.json()["detail"]["price_cents"] == 2
-    # funded key -> success, 2¢ deducted, usage recorded under the key
+    assert r.status_code == 200  # no 402 for free public tools
     key = _funded_key(100)
     before = billing.verify_key(key)["balance_cents"]
     r = client.post("/tools/prompt-gate", json={"text": "hello"},
                     headers={"X-API-Key": key})
     assert r.status_code == 200
-    # prompt-gate بلا كتلة billing في الرد (شرط Zyla للقائمة 16215)؛
-    # الخصم يُثبَت من الرصيد لا من الرد.
     assert "billing" not in r.json()
-    assert billing.verify_key(key)["balance_cents"] == before - 1
+    assert billing.verify_key(key)["balance_cents"] == before  # free
     h = billing.verify_key(key)["key_hash"]
     assert _usage_for(h, "prompt-gate")
 

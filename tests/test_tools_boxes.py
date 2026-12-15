@@ -106,29 +106,24 @@ def test_scan_402_wording_unchanged(client):
 
 
 def test_every_charged_tool_402_names_tool_and_price(client, monkeypatch):
+    """Owner decision 2026-12-15: public tools are free on-site and
+    keyless — an unfunded key (and no key at all) gets 200, charged 0,
+    never 402."""
     monkeypatch.setattr(tools, "fetch_url_bytes",
                         lambda url: (b"fake-image-bytes", None))
     key = _unfunded_key()
-    # brand needs a palette registered first (free config call)
     r = client.post("/tools/brand-palette", json={"colors": ["#112233"]},
                     headers={"X-API-Key": key})
     assert r.status_code == 200
-    for tool_id, price in TOOL_PRICES.items():
+    # keyless identity needs its own palette for brand
+    r = client.post("/tools/brand-palette", json={"colors": ["#112233"]})
+    assert r.status_code == 200
+    for tool_id in TOOL_PRICES:
         r = client.post(f"/tools/{tool_id}", json=PAYLOADS[tool_id],
                         headers={"X-API-Key": key})
-        assert r.status_code == 402, tool_id
-        detail = r.json()["detail"]
-        assert detail["error"] == "insufficient_balance", tool_id
-        assert detail["tool"] == tool_id, tool_id
-        assert detail["price_cents"] == price, tool_id
-        assert detail["balance_cents"] == 0, tool_id
-        assert f"{price}¢" in detail["message"], tool_id
-        assert tool_id in detail["message"], tool_id
-        # The 402 reports the exhausted free pool (free scans are spent
-        # first on tools too) — and never a free-scans count.
-        assert detail["free_cents_left"] == 0, tool_id
-        assert "free credit" in detail["message"], tool_id
-        assert "free_scans_left" not in detail, tool_id
+        assert r.status_code == 200, tool_id
+        r = client.post(f"/tools/{tool_id}", json=PAYLOADS[tool_id])
+        assert r.status_code == 200, (tool_id, "keyless")
 
 
 def test_escrow_create_is_free_for_unfunded_key(client):
@@ -165,7 +160,7 @@ def test_tools_html_for_browser_accept(client):
     for tool_id in TOOL_IDS:
         assert f"/#tool-{tool_id}" in r.text, tool_id
         assert tool_id in r.text
-    assert "1¢" in r.text and "10¢" in r.text
+    assert "مجاني" in r.text  # public tools free on-site
 
 
 def test_tools_json_with_explicit_json_accept(client):

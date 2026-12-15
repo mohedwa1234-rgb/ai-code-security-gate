@@ -108,7 +108,8 @@ def test_tools_json_shape_unchanged(client):
         assert [p["id"] for p in body["pipelines"]] == PIPELINE_IDS
         for t in body["tools"]:
             assert set(t) == {"id", "endpoint", "name_en", "name_ar",
-                              "price_cents", "description", "description_ar"}
+                              "price_cents", "description", "description_ar",
+                              "free", "onsite_price_cents"}
             assert t["description_ar"] and t["description_ar"] != t["description"]
         for tool_id in TOOL_IDS:
             t = next(x for x in body["tools"] if x["id"] == tool_id)
@@ -208,9 +209,12 @@ def test_store_prices_match_catalog(client):
             store_module.PIPELINE_CATALOG):
         if t["price_cents"] == 0:
             assert "عمولة 1%" in text
+        elif t.get("free"):
+            assert "مجاني" in text, t["id"]
         else:
             assert "%d¢" % t["price_cents"] in text, t["id"]
-    assert "10¢" in text and "1¢" in text
+    # scan/fix stay paid on the store page
+    assert "5¢" in text and "25¢" in text
     # Every tool + pipeline name (ar + en) and endpoint is on the page
     # (English names are HTML-escaped, e.g. & -> &amp;).
     import html as _html_mod
