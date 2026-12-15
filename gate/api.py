@@ -46,7 +46,8 @@ POST /billing/buy  {tx_hash, name?, ref?} و POST /billing/topup
 GET  /billing/shared-keys -> المفاتيح المجانية المشتركة الخمسة (عامة،
   بلا مصادقة): كل مفتاح 200 فحص تتجدد كل 24 ساعة، بلا تراكم.
 POST /memory-ward/scan -> فحص سلامة ذاكرة وكيل مستضاف (MemoryWard):
-  بلا مفتاح من رصيد مشترك 500 فحص/يوم للجميع معاً (429 عند النفاد)،
+  بلا مفتاح: فحصان مجانيان/يوم لكل مستخدم ضمن سقف مشترك 500/يوم
+  للجميع معاً (429 بعدها مع خيارات الدفع)،
   وبمفتاح X-API-Key خصم $2 من الرصيد المدفوع وتجاوز الرصيد المشترك.
   الحمولة في الذاكرة فقط ولا تُحفظ أبداً. GET /memory-ward/pool حالة
   الرصيد اليومي (عامة).
@@ -4043,15 +4044,16 @@ def shared_keys():
 
 # ---- MemoryWard: تجربة مستضافة برصيد مشترك ----
 # فحص سلامة ذاكرة الوكيل (تسميم/تناقض/قدم/أسرار/تكرار/تلوث ذاتي).
-# التجربة المجانية رصيد واحد مشترك لكل المستخدمين معاً: 500 فحص
-# يومياً من الخادم، يتجدد عند منتصف الليل UTC، الأسبقية لمن يأتي
-# أولاً. الحمولة تُفحص في الذاكرة فقط ولا تُحفظ أبداً (لا حمولات ولا
+# التجربة المجانية: فحصان مستضافان باليوم لكل مستخدم (IP hash)
+# كحد أقصى، ضمن سقف رصيد مشترك 500 فحص يومياً للجميع معاً،
+# يتجدد عند منتصف الليل UTC، الأسبقية لمن يأتي أولاً. بعد
+# الفحصين: مدفوع فقط (RapidAPI أو مفتاح API بـ$2/فحص). الحمولة تُفحص في الذاكرة فقط ولا تُحفظ أبداً (لا حمولات ولا
 # نتائج — عدّاد اليوم فقط). المسار المدفوع: X-API-Key صالح برصيد
 # مدفوع كافٍ يُخصم منه 200 سنت ($2) ويتجاوز الرصيد المشترك؛ مفتاح
 # غير صالح 401 ورصيد غير كافٍ 402 — لا سقوط صامت على الرصيد المجاني.
 MEMORY_WARD_MAX_ENTRIES = 5000
 MEMORY_WARD_MAX_BYTES = 2_000_000
-MEMORY_WARD_IP_DAILY = 50
+MEMORY_WARD_IP_DAILY = 2  # owner decision 2026-12-15: 2 free hosted scans/day per user
 _mw_ip_day: dict = {"day": "", "ips": {}}
 
 
@@ -4076,12 +4078,15 @@ def memory_ward_pool():
     UTC)."""
     status = billing.memory_ward_pool_status()
     status["price_cents"] = billing.MEMORY_WARD_PRICE_CENTS
+    status["free_scans_per_user_per_day"] = MEMORY_WARD_IP_DAILY
     status["note"] = (
-        "Shared free trial pool for everyone combined, first come first "
-        "served, renews daily at UTC midnight. When it is exhausted the "
-        "open local CLI (github.com/mohedwa1234-rgb/memory-ward) still "
-        "works free, or pay $2/scan with an X-API-Key. Scan payloads are "
-        "processed in memory only and never stored.")
+        "Free hosted trial: 2 scans per day per user, within a shared "
+        "500/day ceiling for everyone combined, renews daily at UTC "
+        "midnight. Beyond that it is paid: subscribe on RapidAPI "
+        "(https://rapidapi.com/MohammedAnuAhmadEdwan/api/memoryward-agent-memory-integrity-monitor) or pay $2/scan with an X-API-Key (top up via "
+        "POST /billing/topup). The open local CLI "
+        "(github.com/mohedwa1234-rgb/memory-ward) still works free. "
+        "Scan payloads are processed in memory only and never stored.")
     return status
 
 
@@ -4094,7 +4099,8 @@ async def memory_ward_scan(
     stale_days اختياري. طلبات أسواق الـ API الوكيلة (RapidAPI/Zyla،
     سر مشترك صحيح) تُقبل بلا مفتاح وبلا خصم وتتجاوز الرصيد المشترك
     وحد الـ IP — السوق تحاسب مشتركها، تماماً كباقي أدوات البوابة.
-    بلا مفتاح: من الرصيد المشترك اليومي (500 للجميع معاً؛ عند النفاد
+    بلا مفتاح: فحصان مجانيان باليوم لكل مستخدم ضمن سقف مشترك
+    500 للجميع معاً؛ عند تجاوز الحد
     429). بمفتاح X-API-Key: خصم $2 من الرصيد المدفوع وتجاوز الرصيد
     المشترك (401/402 عند الخلل). حدود الحمولة (5000 مدخل/2MB) تسري
     على الجميع. الحمولة تُعالج في الذاكرة فقط ولا تُحفظ أبداً."""
@@ -4170,12 +4176,19 @@ async def memory_ward_scan(
         ip_hash = _try_client_ip_hash(request)
         if _mw_ip_used(ip_hash, day) >= MEMORY_WARD_IP_DAILY:
             raise HTTPException(status_code=429, detail={
-                "error": "per-IP daily limit for the shared free pool "
-                         "reached",
+                "error": "free hosted scans exhausted: 2 per day per "
+                         "user",
                 "limit_per_ip_per_day": MEMORY_WARD_IP_DAILY,
-                "note": "Run the open local CLI free "
-                        "(github.com/mohedwa1234-rgb/memory-ward), or pay "
-                        "$2/scan with an X-API-Key.",
+                "paid_options": {
+                    "rapidapi": "https://rapidapi.com/MohammedAnuAhmadEdwan/api/memoryward-agent-memory-integrity-monitor",
+                    "api_key": "pay $2/scan with an X-API-Key; top "
+                               "up via POST /billing/topup",
+                },
+                "note": "You used your 2 free hosted scans for today. "
+                        "Subscribe on RapidAPI or pay $2/scan with an "
+                        "X-API-Key (top up via POST /billing/topup). "
+                        "The open local CLI still works free "
+                        "(github.com/mohedwa1234-rgb/memory-ward).",
             })
         pool = billing.claim_memory_ward_scan()
         if pool is None:
@@ -4186,10 +4199,17 @@ async def memory_ward_scan(
                 "used_today": status["used_today"],
                 "remaining": 0,
                 "resets_at": status["resets_at"],
-                "note": "The pool is shared by everyone and renews at "
-                        "UTC midnight. The open local CLI still works "
-                        "free (github.com/mohedwa1234-rgb/memory-ward), "
-                        "or pay $2/scan with an X-API-Key.",
+                "paid_options": {
+                    "rapidapi": "https://rapidapi.com/MohammedAnuAhmadEdwan/api/memoryward-agent-memory-integrity-monitor",
+                    "api_key": "pay $2/scan with an X-API-Key; top "
+                               "up via POST /billing/topup",
+                },
+                "note": "The shared daily pool is exhausted and "
+                        "renews at UTC midnight. Subscribe on RapidAPI "
+                        "or pay $2/scan with an X-API-Key (top up via "
+                        "POST /billing/topup). The open local CLI "
+                        "still works free "
+                        "(github.com/mohedwa1234-rgb/memory-ward).",
             })
         _mw_ip_bump(ip_hash, day)
         billing_block = {"via": "shared-pool", "charged_cents": 0}

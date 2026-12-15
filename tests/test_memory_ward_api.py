@@ -1,7 +1,9 @@
 """Tests for the MemoryWard hosted trial API on the gate service.
 
-Model: shared pool of 500 hosted scans/day for ALL unauthenticated
-users combined (UTC day, renews at midnight, no rollover); payloads
+Model (owner decision 2026-12-15): ONLY 2 free hosted scans/day per
+user (per IP hash), within a shared 500/day ceiling for ALL
+unauthenticated users combined (UTC day, renews at midnight, no
+rollover); beyond 2/day it is paid (RapidAPI or $2 X-API-Key); payloads
 processed in memory only, never persisted; paid path charges $2 from
 the paid balance via X-API-Key and bypasses the pool.
 """
@@ -49,6 +51,7 @@ def test_pool_status_public(client):
     assert body["remaining"] == 500
     assert body["resets_at"]
     assert body["price_cents"] == 200
+    assert body["free_scans_per_user_per_day"] == 2
 
 
 def test_scan_flags_planted_issues_and_decrements_pool(client):
@@ -79,6 +82,7 @@ def test_scan_accepts_array_and_mem0_results(client):
 
 def test_pool_exhaustion_429(client, monkeypatch):
     monkeypatch.setattr(billing, "MEMORY_WARD_POOL_DAILY", 2)
+    monkeypatch.setattr(gate_api, "MEMORY_WARD_IP_DAILY", 99)
     assert client.post("/memory-ward/scan",
                        json=PLANTED[:1]).status_code == 200
     assert client.post("/memory-ward/scan",
@@ -87,6 +91,7 @@ def test_pool_exhaustion_429(client, monkeypatch):
     assert r.status_code == 429
     detail = r.json()["detail"]
     assert detail["remaining"] == 0
+    assert "rapidapi.com" in detail["paid_options"]["rapidapi"]
     assert detail["resets_at"]
     assert "local CLI" in detail["note"]
     assert client.get("/memory-ward/pool").json()["remaining"] == 0
@@ -128,13 +133,21 @@ def test_payload_caps_and_validation(client, monkeypatch):
     assert client.get("/memory-ward/pool").json()["used_today"] == 0
 
 
-def test_per_ip_limit(client, monkeypatch):
-    monkeypatch.setattr(gate_api, "MEMORY_WARD_IP_DAILY", 1)
+def test_per_ip_limit_two_free_per_day(client):
+    # owner decision 2026-12-15: exactly 2 free hosted scans/day/user
+    assert gate_api.MEMORY_WARD_IP_DAILY == 2
+    assert client.post("/memory-ward/scan",
+                       json=PLANTED[:1]).status_code == 200
     assert client.post("/memory-ward/scan",
                        json=PLANTED[:1]).status_code == 200
     r = client.post("/memory-ward/scan", json=PLANTED[:1])
     assert r.status_code == 429
-    assert "per-IP" in r.json()["detail"]["error"]
+    detail = r.json()["detail"]
+    assert detail["limit_per_ip_per_day"] == 2
+    assert "rapidapi.com" in detail["paid_options"]["rapidapi"]
+    assert "topup" in detail["paid_options"]["api_key"]
+    # pool only consumed the 2 free scans
+    assert client.get("/memory-ward/pool").json()["used_today"] == 2
 
 
 def test_paid_path_charges_200_and_bypasses_pool(client, monkeypatch):
