@@ -99,7 +99,7 @@ MAX_FILE_CHARS = 200000  # نفس حد الـ webhook — أكبر من ذلك �
 from mcp_server import mcp as _mcp
 _mcp_app = _mcp.http_app()
 from gate.memory_ward_mcp import mcp as _mw_mcp
-_mw_mcp_app = _mw_mcp.http_app(path="/memory-ward/mcp")
+_mw_mcp_app = _mw_mcp.http_app(path="/memory-ward/mcp", stateless_http=True, json_response=True)
 
 
 @asynccontextmanager
