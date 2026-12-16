@@ -4513,5 +4513,14 @@ def create_affiliate_payout(payload: AffiliatePayoutIn,
 # ملاحظة: http_app() ينشئ مساراً على /mcp داخل التطبيق المركَّب، لذلك
 # يُركَّب على الجذر "/" (فيصير /mcp)، لا على "/mcp" (كان سيصير /mcp/mcp).
 # يُضاف في النهاية حتى تبقى مسارات FastAPI (/scan وغيرها) لها الأولوية.
-app.mount("/", _mw_mcp_app)
-app.mount("/", _mcp_app)
+# لا يُركَّب التطبيقان على "/" معاً: أول Mount على الجذر يبتلع كل طلب
+# ويرجع 404 بدل تمريره للثاني (كسر /mcp عند إضافة MemoryWard).
+# موزّع واحد يوجّه حسب المسار.
+async def _mcp_dispatcher(scope, receive, send):
+    if scope.get("path", "").startswith("/memory-ward/mcp"):
+        await _mw_mcp_app(scope, receive, send)
+    else:
+        await _mcp_app(scope, receive, send)
+
+
+app.mount("/", _mcp_dispatcher)
