@@ -4,6 +4,8 @@
 <img src="gate/static/icon.svg" alt="AI Code Security Gate icon" width="64">
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/mohedwa1234-rgb/ai-code-security-gate) [![mcptry score](https://mcptry.com/badge/io.github.mohedwa1234-rgb/ai-code-security-gate.svg)](https://mcptry.com/servers/io.github.mohedwa1234-rgb/ai-code-security-gate) [![ToolVet MCP scan](https://toolvet.app/badge/ai-code-security-gate/scan.svg)](https://toolvet.app/s/ai-code-security-gate#h-sec) [![M8ven Score](https://m8ven.ai/badge/mcp/mohedwa1234-rgb-ai-code-security-gate-ppp8gj?v=562071528e14a88a080e057344dabd8b)](https://m8ven.ai/mcp/mohedwa1234-rgb-ai-code-security-gate-ppp8gj?s=readme)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-mohedwa1234-rgb-ai-code-security-gate-9caa1831/badge.svg)](https://www.tensorblock.co/mcp/servers/github-mohedwa1234-rgb-ai-code-security-gate-9caa1831)
+
 
 طبقة تفتيش إلزامية تعترض الكود قبل أن يصل إلى المستودع أو الإنتاج، وتقرر: **هل يمر هذا الكود أم يُحظر؟**
 
