@@ -98,6 +98,8 @@ MAX_FILE_CHARS = 200000  # نفس حد الـ webhook — أكبر من ذلك �
 # lifespan الخاص به في المُنشئ — بدونه يفشل /mcp بخطأ task group.
 from mcp_server import mcp as _mcp
 _mcp_app = _mcp.http_app()
+from gate.memory_ward_mcp import mcp as _mw_mcp
+_mw_mcp_app = _mw_mcp.http_app(path="/memory-ward/mcp")
 
 
 @asynccontextmanager
@@ -113,7 +115,8 @@ async def _lifespan(app):
     except Exception:
         logger.exception("ensure_shared_keys failed")
     async with _mcp_app.lifespan(app):
-        yield
+        async with _mw_mcp_app.lifespan(app):
+            yield
 
 
 app = FastAPI(title="AI Code Security Gate", version="0.1.0",
@@ -4510,4 +4513,5 @@ def create_affiliate_payout(payload: AffiliatePayoutIn,
 # ملاحظة: http_app() ينشئ مساراً على /mcp داخل التطبيق المركَّب، لذلك
 # يُركَّب على الجذر "/" (فيصير /mcp)، لا على "/mcp" (كان سيصير /mcp/mcp).
 # يُضاف في النهاية حتى تبقى مسارات FastAPI (/scan وغيرها) لها الأولوية.
+app.mount("/", _mw_mcp_app)
 app.mount("/", _mcp_app)
