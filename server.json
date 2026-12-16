@@ -21,12 +21,24 @@
     "url": "https://github.com/mohedwa1234-rgb/ai-code-security-gate"
   },
   "title": "AI Code Security Gate",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://ai-code-security-gate.onrender.com",
   "icons": [
     {
       "src": "https://ai-code-security-gate.onrender.com/icon.svg",
       "mimeType": "image/svg+xml"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "ai-code-security-gate",
+      "version": "1.0.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
     }
   ]
 }

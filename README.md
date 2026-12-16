@@ -103,9 +103,10 @@ curl -X POST localhost:8000/webhook/github -H 'Content-Type: application/json' \
 نفس محرك الفحص، بواجهة MCP بدل REST — حتى يفحص أي وكيل ذكاء اصطناعي الكود قبل ما يكتبه أو يدمجه. أداة واحدة: `scan_code(path, content)` ترجع حكم PASS / WARN / FAIL مع التفاصيل.
 
 ```bash
-pip install -r requirements-mcp.txt
-python mcp_server.py                      # stdio — للربط مع Claude Desktop / Cursor
-python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء البعيدين
+pip install ai-code-security-gate
+ai-code-security-gate                    # stdio — للربط مع Claude Desktop / Cursor
+ai-code-security-gate --http --port 8001 # streamable HTTP — للوكلاء البعيدين
+# أو بدون تثبيت: uvx ai-code-security-gate
 ```
 
 ربط Claude Desktop (في `claude_desktop_config.json`):
@@ -114,8 +115,8 @@ python mcp_server.py --http --port 8001   # streamable HTTP — للوكلاء �
 {
   "mcpServers": {
     "ai-code-security-gate": {
-      "command": "python",
-      "args": ["/path/to/ai-code-security-gate/mcp_server.py"]
+      "command": "uvx",
+      "args": ["ai-code-security-gate"]
     }
   }
 }
