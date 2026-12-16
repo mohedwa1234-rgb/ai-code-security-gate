@@ -1,6 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ai-code-security-gate"
 version = "1.0.0"
-description = "AI Code Security Gate — an MCP server that scans AI-generated code, quarantines risky files, and auto-fixes vulnerabilities before they merge. 5 cents per scan, 30 cents per full fix cycle, USDC on Base."
-keywords = ["mcp", "mcp-server", "ai-code-security", "code-security", "sast", "cursor", "claude", "code-review"]
+description = "AI Code Security Gate — MCP server that scans AI-generated code before it merges: leaked secrets, injections, unsafe patterns. 41 public tools free on site, premium tools paid per call."
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11"
+keywords = ["mcp", "mcp-server", "ai-code-security", "code-security", "sast", "cursor", "claude", "code-review"]
+dependencies = ["fastmcp>=2.0", "pyyaml>=6.0"]
+
+[project.urls]
+Homepage = "https://ai-code-security-gate.onrender.com"
+Repository = "https://github.com/mohedwa1234-rgb/ai-code-security-gate"
+
+[project.scripts]
+ai-code-security-gate = "mcp_server:main"
+
+[tool.setuptools]
+py-modules = ["mcp_server"]
+packages = ["gate"]
