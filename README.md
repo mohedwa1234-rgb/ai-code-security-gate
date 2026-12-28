@@ -1,7 +1,7 @@
 <!-- mcp-name: io.github.mohedwa1234-rgb/ai-code-security-gate -->
 # 🛡️ AI Code Security Gate — بوابة أمان الكود المولّد بالذكاء الاصطناعي
 
-[![AI Code Security Gate CI](https://github.com/mohedwa1234-rgb/ai-code-security-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/mohedwa1234-rgb/ai-code-security-gate/actions)
+[![AI Code Security Gate CI](https://github.com/mohedwa1234-rgb/ai-code-security-gate/actions/workflows/security-gate.yml/badge.svg)](https://github.com/mohedwa1234-rgb/ai-code-security-gate/actions)
 
 <img src="gate/static/icon.svg" alt="AI Code Security Gate icon" width="64">
 
